@@ -320,7 +320,7 @@ class Handler(SimpleHTTPRequestHandler):
                                       "text/plain; charset=utf-8")
             return self.send_json(HTTPStatus.OK, report)
         if path == "/api/quant":
-            # 「AI 量化日报」：五维分析 + 策略信号 + 风险 + 100 字摘要 + 41 个原子动作方案。
+            # 「AI 量化日报」：五维分析 + 策略信号 + 风险 + 100 字摘要 + 42 个原子动作方案。
             # ?demo=1 用内置示例数据包（离线预览模板）；?format=markdown 直接返回归档用 Markdown；
             # ?date=YYYY-MM-DD 指定交易日（非交易日返回 status=skipped）。
             qs = parse_qs(query)

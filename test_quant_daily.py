@@ -6,7 +6,7 @@
     python3 test_quant_daily.py
 
 重点回归：
-- 41 个原子动作覆盖五步流程，编号唯一、每个动作都有可调用工具与兜底说明；
+- 42 个原子动作覆盖五步流程，编号唯一、每个动作都有可调用工具与兜底说明；
 - 缺数据时必须标「数据暂缺」，不许用前值 / 估计值顶替（诚实性是这个栏目的底线）；
 - 风险阈值与仓位公式写死，同输入同输出；
 - 归档文件名固定 YYYYMMDD_量化交易日报.md。
@@ -30,8 +30,8 @@ class PlanTest(unittest.TestCase):
     def test_five_steps_and_action_count(self):
         steps = self.plan["steps"]
         self.assertEqual([s["no"] for s in steps], ["1", "2", "3", "4", "5"])
-        self.assertEqual(self.plan["action_count"], 41)
-        self.assertEqual(sum(len(s["actions"]) for s in steps), 41)
+        self.assertEqual(self.plan["action_count"], 42)
+        self.assertEqual(sum(len(s["actions"]) for s in steps), 42)
 
     def test_every_action_is_callable_atom(self):
         ids = set()
@@ -134,8 +134,9 @@ class DemoReportTest(unittest.TestCase):
     def test_strategy_has_five_items(self):
         items = self.report["strategy"]["items"]
         self.assertEqual([i["key"] for i in items],
-                         ["index_enhance", "market_neutral", "beta_rotation", "event"])
-        self.assertEqual(len(items) + 1, 5)  # 四条分策略 + 总仓位
+                         ["index_enhance", "market_neutral", "beta_rotation", "event",
+                          "price_volume"])
+        self.assertEqual(len(items) + 1, 6)  # 五条分策略 + 总仓位
 
     def test_risks_cover_style_streak(self):
         titles = {r["title"]: r for r in self.report["risks"]}
@@ -341,7 +342,7 @@ class ArchiveAndCliTest(unittest.TestCase):
     def test_cli_plan_json(self):
         result = self._run("--print-plan")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["action_count"], 41)
+        self.assertEqual(json.loads(result.stdout)["action_count"], 42)
 
     def test_cli_weekend_exit_code(self):
         result = self._run("--date", "2026-10-25", "--no-archive")

@@ -153,7 +153,7 @@ class ServerSmokeTest(unittest.TestCase):
         self.assertIn("civic", json.loads(raw)["sections"])
 
     def test_quant_endpoint_demo_and_markdown(self):
-        # GET /api/quant?demo=1：五维 + 策略 + 风险 + 41 个原子动作，Markdown 走 ?format=markdown。
+        # GET /api/quant?demo=1：五维 + 策略 + 风险 + 42 个原子动作，Markdown 走 ?format=markdown。
         status, raw = request(self.base, "GET", "/api/quant?demo=1")
         self.assertEqual(status, 200)
         data = json.loads(raw)
@@ -162,7 +162,7 @@ class ServerSmokeTest(unittest.TestCase):
             self.assertIn(key, data)
         self.assertEqual(data["column"], "AI 量化日报")
         self.assertEqual(len(data["dimensions"]), 5)
-        self.assertEqual(data["plan"]["action_count"], 41)
+        self.assertEqual(data["plan"]["action_count"], 42)
         self.assertLessEqual(len(data["summary"]), 100)
 
         status_md, md = request(self.base, "GET", "/api/quant?demo=1&format=markdown")

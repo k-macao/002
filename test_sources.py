@@ -2010,7 +2010,8 @@ class BuildHtmlTest(_NewsCardOn, unittest.TestCase):
         out = sources.build_html({}, **self._kanpan())
         self.assertIn("AI 板块机会", out)
         self.assertIn("暂无净多头信号占优的板块", out)
-        self.assertNotIn("承压方向", out)
+        # 只断言「承压方向」小节头不出现；政策句里的「无明显承压方向」是正常正文
+        self.assertNotIn('<span class="tag-d">承压方向</span>', out)
 
     def test_build_html_opportunity_evidence_is_escaped(self):
         brief = {"金十数据": [{"title": "AI 大模型扩产 <script>alert(1)</script> 暴涨", "url": ""}]}

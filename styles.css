@@ -1114,7 +1114,7 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
   align-items: center;
   justify-content: center;
   min-height: 22px;
-  background: var(--green);
+  background: transparent;
   color: var(--black);
   border-radius: 4px;
   font: 700 10px/1 var(--mono);
@@ -1234,7 +1234,7 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
   border-radius: 9px;
   background: #fafafa;
 }
-.bigv-step span { display: inline-block; padding: 1px 5px; background: var(--green); color: var(--black); border-radius: 3px; font-size: 9px; font-weight: 800; }
+.bigv-step span { display: inline-block; padding: 1px 5px; background: transparent; color: var(--black); border-radius: 3px; font-size: 9px; font-weight: 800; }
 .bigv-step b { display: block; margin-top: 6px; color: var(--ink); font-size: 11px; }
 .bigv-step small { display: block; margin-top: 3px; color: var(--ink-soft); font-size: 10px; line-height: 1.6; }
 .bigv-domains { display: grid; grid-template-columns: 1fr; gap: 9px; }
@@ -1355,7 +1355,7 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
 }
 .quant-step span {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 18px; height: 18px; border-radius: 5px; background: var(--green);
+  width: 18px; height: 18px; border-radius: 5px; background: transparent;
   color: var(--ink); font-size: 10px; font-weight: 900;
 }
 .quant-step b { color: var(--ink); font-size: 11px; }
@@ -1451,7 +1451,7 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
 .radar-modules { display: grid; gap: 8px; margin-top: 8px; }
 .radar-module { border-top: 1px solid var(--rule); padding-top: 7px; }
 .radar-module h3 { margin: 0 0 4px; font-size: 12px; font-weight: 800; color: var(--ink); display: flex; align-items: center; gap: 6px; }
-.radar-no { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 3px; background: var(--green); color: var(--ink); font-size: 10px; font-weight: 800; }
+.radar-no { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 3px; background: transparent; color: var(--ink); font-size: 10px; font-weight: 800; }
 .radar-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .radar-item { font-size: 12px; line-height: 1.5; color: var(--ink); }
 .radar-item a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--gray-light); }
@@ -1462,3 +1462,8 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
 .radar-wisdom b { font-size: 12px; }
 .radar-wisdom p { margin: 3px 0; color: var(--ink-soft); font-size: 11.5px; }
 .radar-wisdom ol { margin: 4px 0 0 16px; padding: 0; font-size: 11.5px; line-height: 1.6; }
+
+/* 数字高亮去底（2026-12-07 用户要求：数字/日期/分数不再要绿色背景，文字保留）。
+   仅作用于 class="num" 的数字类高亮；关键词高亮（算力硬件、支撑…）保持原样。 */
+mark.num { background: transparent; padding: 0; border-radius: 0; }
+.quant-summary mark.num, .quant-meta mark.num { background: transparent; padding: 0; border-radius: 0; }

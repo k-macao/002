@@ -30,6 +30,10 @@ jobs:
       - name: 生成日报
         # 只依赖标准库与公开行情接口；拿不到的数据会写「数据暂缺」，不会中断。
         # 想先看模板效果，可把下一行换成：python3 quant_daily.py --demo --no-archive
+        env:
+          # 同花顺金融数据（可选）：配置后策略给出量价（价 × 量四象限 + 量比）；
+          # 未配置自动用东财/腾讯成交额环比代理，不阻塞日报。
+          HITHINK_FINANCE_API_KEY: ${{ secrets.HITHINK_FINANCE_API_KEY }}
         run: python3 quant_daily.py --out reports
 
       - name: 写入 Step Summary
