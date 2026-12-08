@@ -1467,3 +1467,28 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
    仅作用于 class="num" 的数字类高亮；关键词高亮（算力硬件、支撑…）保持原样。 */
 mark.num { background: transparent; padding: 0; border-radius: 0; }
 .quant-summary mark.num, .quant-meta mark.num { background: transparent; padding: 0; border-radius: 0; }
+
+/* 指标公式库（#indicatorLibSection）：10 指标正文 + 可转译公式块。
+   细线分层不做嵌套圆角卡（避免卡片套卡片）；公式块等宽、可横向滚动。 */
+.fx-intro { margin: 0 0 4px; font-size: 12.5px; line-height: 1.7; color: var(--ink); }
+.fx-item { padding: 11px 0; border-top: 1px solid var(--rule); }
+.fx-item:first-of-type { border-top: none; padding-top: 2px; }
+.fx-item h3 { margin: 0 0 6px; font-size: 13px; font-weight: 800; color: var(--ink); }
+.fx-points { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.fx-points li { font-size: 12px; line-height: 1.65; color: var(--ink); }
+.fx-points li b { color: var(--ink); font-weight: 700; }
+.fx-formula-name { margin: 8px 0 4px; font-family: var(--mono); font-size: 10.5px; color: var(--ink-soft); }
+.fx-formula {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--paper-lift);
+  border-left: 3px solid var(--green);
+  border-radius: 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--ink);
+  white-space: pre;
+}
+.fx-closing { margin: 8px 0 0; font-size: 12px; line-height: 1.7; color: var(--ink-soft); }
