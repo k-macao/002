@@ -136,7 +136,7 @@ PROTECT_RX = re.compile(r"(<script\b.*?</script>|<style\b.*?</style>)", re.S | r
 
 # 这些区块不做过滤：
 # - 去 AI 味体检 / 文本去 AI 味：用户点名要看的证据（改了什么、为什么没改）；
-# - 41 个原子动作：Agent 执行清单，删掉「兜底 / 说明」列会让表格失去可执行性。
+# - 42 个原子动作：Agent 执行清单，删掉「兜底 / 说明」列会让表格失去可执行性。
 PROTECTED_SECTIONS = ("deaiSection", "humanizerSection")
 PROTECTED_IDS = ("quantActions",)
 # 整体保护：<section id=…> 与 <details id=…> 两种容器都按 id 整段保留。

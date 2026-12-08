@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 手动推送联调演示：server.py(带假token) → 假 PushPlus → 记录到假文件
 set -u
-cd /home/user/05
+cd /home/user/002
 PY=${PY:-python3}
 
 MOCK_PORT=$($PY -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1]);s.close()")
@@ -9,7 +9,7 @@ SRV_PORT=$($PY -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print
 echo "假PushPlus端口: $MOCK_PORT | server.py端口: $SRV_PORT"
 rm -f pushplus_record.json
 
-PORT=$MOCK_PORT RECORD_FILE=/home/user/05/pushplus_record.json $PY mock_pushplus.py >/tmp/mock.log 2>&1 &
+PORT=$MOCK_PORT RECORD_FILE=/home/user/002/pushplus_record.json $PY mock_pushplus.py >/tmp/mock.log 2>&1 &
 MOCK_PID=$!
 sleep 0.6
 PORT=$SRV_PORT PUSHPLUS_TOKEN=fake-token-123 PUSHPLUS_API_URL="http://127.0.0.1:$MOCK_PORT/send" $PY server.py >/tmp/srv_demo.log 2>&1 &

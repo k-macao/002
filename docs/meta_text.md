@@ -34,7 +34,7 @@
    - 过滤后只剩 `·` 的空壳文本节点清掉。
 
 **受保护**：`<script>` / `<style>` 原样不动；「去 AI 味体检」「文本去 AI 味」两个诊断面板
-（`#deaiSection` / `#humanizerSection`）与 41 个原子动作清单（`#quantActions`）整块跳过——
+（`#deaiSection` / `#humanizerSection`）与 42 个原子动作清单（`#quantActions`）整块跳过——
 前两者是用户点名要看的证据（改了什么、为什么没改），后者删掉「兜底 / 说明」列会失去可执行性。
 
 ## 3. 事实锁：只减不增

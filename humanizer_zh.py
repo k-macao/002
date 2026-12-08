@@ -278,7 +278,7 @@ _VOID_TAGS = {"br", "hr", "img", "input", "meta", "link", "source", "wbr", "col"
 _PROTECTED_TAGS = {"style", "script", "title", "a", "code", "pre", "textarea", "option"}
 _PROTECTED_CLASSES = {"td-t", "ev", "lnk", "td-n", "td-p", "idx-n", "idx-p", "idx-c",
                       "hl", "hl-d", "tag", "tag-d", "tag-w", "sub", "point-no",
-                      "meta-tag", "ai-pill", "kicker", "eyebrow", "ftr"}
+                      "meta-tag", "ai-pill", "kicker", "eyebrow", "ftr", "num"}
 
 
 def _protected(tag_name: str, attrs: str) -> bool:

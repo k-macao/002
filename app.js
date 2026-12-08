@@ -14,6 +14,14 @@ function showToast(text,ms=2600){
   setTimeout(()=>toast.classList.remove('show'),ms);
 }
 
+// 数字高亮去底（2026-12-07）：数字/日期/分数不再要绿色背景，返回 ' class="num"'；
+// 关键词高亮（算力硬件、支撑…）不含数字或长中文，保持原绿底。
+function numHlClass(t){
+  const s=String(t??'');
+  if(!/\d/.test(s)) return '';
+  return (s.match(/[一-鿿]/g)||[]).length<=4 ? ' class="num"' : '';
+}
+
 // 手动运行：调用后端 /api/run 完成聚合、AI 总结与 PushPlus 推送；github.io 静态托管下改为跳转 Actions 手动触发。
 if(runBtn){
 runBtn.onclick=async()=>{
@@ -443,7 +451,10 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     return 'neutral';
   }
   function chip(text, press){
-    return press ? `<mark class="press">${esc(text)}</mark>` : `<mark>${esc(text)}</mark>`;
+    const parts=[];
+    if(numHlClass(text)) parts.push('num');
+    if(press) parts.push('press');
+    return parts.length ? `<mark class="${parts.join(' ')}">${esc(text)}</mark>` : `<mark>${esc(text)}</mark>`;
   }
 
   const STATE_NOTE={
@@ -635,7 +646,7 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   function render(data){
     if(!data || data.error) return;
     const stamp=esc(data.as_of||'今日');
-    headlineEl.innerHTML=`<mark>${stamp} AI 推演</mark>${esc(data.headline||'')}`;
+    headlineEl.innerHTML=`<mark${numHlClass(data.as_of||'今日')}>${stamp} AI 推演</mark>${esc(data.headline||'')}`;
     const counts=data.counts||{};
     metaEl.innerHTML=`<span class="meta-tag">${esc(data.risk_label||'框架推演')}</span>`
       + arr(data.themes).slice(0,3).map(t=>`<span class="meta-tag neutral">${esc(t)}</span>`).join('')
@@ -757,7 +768,7 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     }).join('');
     if(html) wrap.innerHTML=html;
     if(summaryEl && data.headline){
-      summaryEl.innerHTML=`<mark>${esc(data.as_of||'')}</mark>${esc(data.headline)}`;
+      summaryEl.innerHTML=`<mark${numHlClass(data.as_of||'')}>${esc(data.as_of||'')}</mark>${esc(data.headline)}`;
     }
     const wisdom=data.wisdom||{};
     if(wisdomEl && wisdom.status==='live'){
@@ -1176,7 +1187,7 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   function render(data){
     if(!data || data.error) return;
     if(data.status==='skipped'){
-      summaryEl.innerHTML=`<mark>${esc(data.as_of||'今日')}</mark>${esc(data.summary||'今日非交易日，无日报')}`;
+      summaryEl.innerHTML=`<mark${numHlClass(data.as_of||'今日')}>${esc(data.as_of||'今日')}</mark>${esc(data.summary||'今日非交易日，无日报')}`;
       metaEl.innerHTML='<span class="meta-tag neutral">非交易日 · 自动跳过</span>'
         + `<span>${esc((data.trading_day&&data.trading_day.reason)||'')} · 执行方案仍随接口返回</span>`;
       if(pillEl) pillEl.textContent='今日非交易日';
@@ -1191,7 +1202,7 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     const longCount=dims.filter(d=>d.signal==='看多').length;
     const neutralCount=dims.filter(d=>d.signal==='中性').length;
     const position=(data.strategy&&data.strategy.position)||{};
-    summaryEl.innerHTML=`<mark>核心结论 · ${esc(data.as_of||'')}</mark>${esc(data.summary||'')}`;
+    summaryEl.innerHTML=`<mark${numHlClass(data.as_of||'')}>核心结论 · ${esc(data.as_of||'')}</mark>${esc(data.summary||'')}`;
     metaEl.innerHTML=`<span class="meta-tag">数据完整度 ${Number(quality.score||0)}%</span>`
       + `<span class="meta-tag neutral">五维 ${longCount} 看多 · ${neutralCount} 中性</span>`
       + `<span class="meta-tag">权益仓位 ${esc(position.value!=null?position.value+'%':'数据暂缺')}</span>`

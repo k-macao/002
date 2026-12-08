@@ -4921,8 +4921,56 @@ def _compose_ashare_indices(indices: list) -> str:
     return "、".join(items) + "。" + verdict + "。"
 
 
-def _compose_ashare_turnover(turnover: dict | None) -> str:
-    """维度 ② 两市成交额：量能水平 + 放量/缩量解读。"""
+def _market_price_pct(market: dict | None):
+    """市场涨跌均值（%）：三大指数 pct 的算术平均；无有效值 → None。"""
+    pcts = [row.get("pct") for row in ((market or {}).get("indices") or [])
+            if isinstance(row.get("pct"), (int, float))]
+    return sum(pcts) / len(pcts) if pcts else None
+
+
+def _pv_tail(price_pct, vol_up: bool):
+    """量价四象限结论（价格方向 × 量能方向）。价格未知 → None（调用方退回旧措辞）。"""
+    if price_pct is None:
+        return None
+    if price_pct > 0:
+        return ("量价齐升、增量资金入场信号明确" if vol_up
+                else "缩量上涨、量价背离，上行持续性待放量确认")
+    if price_pct < 0:
+        return ("放量下跌、恐慌盘抛压释放" if vol_up
+                else "缩量阴跌、抛压减弱但承接不足")
+    return "放量滞涨、多空分歧加大" if vol_up else "缩量盘整、场内情绪平稳"
+
+
+def _hithink_pv() -> dict | None:
+    """同花顺量价实测（可选增强）：未配置 key 或接口失败 → None，维度 ② 退回成交额环比口径。"""
+    try:
+        import hithink_feeds
+        if not hithink_feeds.is_enabled():
+            return None
+        pv = hithink_feeds.price_volume()
+        return pv if isinstance(pv, dict) and pv.get("ok") else None
+    except Exception:
+        return None
+
+
+def _pv_note(pv: dict | None) -> str:
+    """同花顺量比注记：量比（两市成交额 / 5 日均额）→ 「（同花顺量比 1.28，较 5 日均额放量 28%）」。"""
+    if not pv or not pv.get("ok"):
+        return ""
+    ratio = pv.get("vol_ratio")
+    if not isinstance(ratio, (int, float)) or ratio <= 0:
+        return ""
+    direction = "放量" if ratio >= 1 else "缩量"
+    return f"（同花顺量比 {ratio:.2f}，较 5 日均额{direction} {abs(ratio - 1) * 100:.0f}%）"
+
+
+def _compose_ashare_turnover(turnover: dict | None, price_pct=None, pv: dict | None = None) -> str:
+    """维度 ② 两市成交额：量能水平 + 放量/缩量解读，结合价格方向给量价四象限结论。
+
+    ``price_pct`` = 三大指数涨跌均值：决定「量价齐升 / 缩量背离 / 放量下跌 / 缩量阴跌」；
+    价格未知时退回旧措辞（放量 → 量价齐升，缩量 → 观望消化）。
+    ``pv`` = 同花顺量价实测（可选）：附量比（vs 5 日均额）注记。
+    """
     if not turnover or turnover.get("amount") is None:
         return "成交额数据暂缺。"
     amount = turnover["amount"]
@@ -4933,10 +4981,14 @@ def _compose_ashare_turnover(turnover: dict | None) -> str:
     if isinstance(delta, (int, float)) and delta != 0:
         base = amount - delta
         pct = abs(delta) / base * 100 if base > 0 else 0
-        if delta > 0:
-            text += f"，较前一日放量 {_fmt_amt(delta)}（+{pct:.1f}%），量价齐升、增量资金入场信号明确"
-        else:
-            text += f"，较前一日缩量 {_fmt_amt(-delta)}（-{pct:.1f}%），观望情绪仍待消化"
+        vol_up = delta > 0
+        vol_part = (f"，较前一日放量 {_fmt_amt(delta)}（+{pct:.1f}%）" if vol_up
+                    else f"，较前一日缩量 {_fmt_amt(-delta)}（-{pct:.1f}%）")
+        tail = _pv_tail(price_pct, vol_up)
+        if tail is None:                    # 价格方向未知：沿用旧措辞
+            tail = "量价齐升、增量资金入场信号明确" if vol_up else "观望情绪仍待消化"
+        text += vol_part + "，" + tail
+    text += _pv_note(pv)
     return text + "。"
 
 
@@ -5006,8 +5058,9 @@ def _compose_ashare_funds(market: dict) -> str:
     return "；".join(parts) + "。"
 
 
-def _compose_named_turnover(turnover: dict | None, prefix: str, unit_suffix: str = "") -> str:
-    """通用成交额句：量能水平 + 放量/缩量解读。"""
+def _compose_named_turnover(turnover: dict | None, prefix: str, unit_suffix: str = "",
+                            price_pct=None) -> str:
+    """通用成交额句：量能水平 + 放量/缩量解读，结合价格方向给量价四象限结论（港股/美股）。"""
     if not turnover or turnover.get("amount") is None:
         return f"{prefix}数据暂缺。"
     amount = turnover["amount"]
@@ -5018,10 +5071,13 @@ def _compose_named_turnover(turnover: dict | None, prefix: str, unit_suffix: str
     if isinstance(delta, (int, float)) and delta != 0:
         base = amount - delta
         pct = abs(delta) / base * 100 if base > 0 else 0
-        if delta > 0:
-            text += f"，较前一日放量 {_fmt_amt(delta)}{unit_suffix}（+{pct:.1f}%），量价齐升、增量资金入场信号明确"
-        else:
-            text += f"，较前一日缩量 {_fmt_amt(-delta)}{unit_suffix}（-{pct:.1f}%），观望情绪仍待消化"
+        vol_up = delta > 0
+        vol_part = (f"，较前一日放量 {_fmt_amt(delta)}{unit_suffix}（+{pct:.1f}%）" if vol_up
+                    else f"，较前一日缩量 {_fmt_amt(-delta)}{unit_suffix}（-{pct:.1f}%）")
+        tail = _pv_tail(price_pct, vol_up)
+        if tail is None:                    # 价格方向未知：沿用旧措辞
+            tail = "量价齐升、增量资金入场信号明确" if vol_up else "观望情绪仍待消化"
+        text += vol_part + "，" + tail
     return text + "。"
 
 
@@ -5098,11 +5154,13 @@ def analyze_ashare(market: dict | None = None) -> dict:
     """
     market = market if market is not None else get_ashare_market()
     bias = _ashare_bias(market)
+    price_pct = _market_price_pct(market)
+    pv = _hithink_pv()          # 同花顺量价实测（可选；无 key / 失败 → None）
     points = [
         {"key": "indices", "label": "三大指数",
          "text": _compose_ashare_indices(market.get("indices") or [])},
         {"key": "turnover", "label": "两市成交额",
-         "text": _compose_ashare_turnover(market.get("turnover"))},
+         "text": _compose_ashare_turnover(market.get("turnover"), price_pct=price_pct, pv=pv)},
         {"key": "breadth", "label": "涨跌家数与涨跌停",
          "text": _compose_ashare_breadth(market.get("breadth"))},
         {"key": "sectors", "label": "领涨 / 领跌板块",
@@ -5130,11 +5188,13 @@ def analyze_hk(market: dict | None = None) -> dict:
     """最新港股六维度 AI 看盘。``market`` 缺省时先尝试实时采集，失败回退内置快照。"""
     market = market if market is not None else get_hk_market()
     bias = _ashare_bias(market)
+    price_pct = _market_price_pct(market)
     points = [
         {"key": "indices", "label": "三大指数",
          "text": _compose_ashare_indices(market.get("indices") or [])},
         {"key": "turnover", "label": "港股成交额",
-         "text": _compose_named_turnover(market.get("turnover"), "港股成交", "港元")},
+         "text": _compose_named_turnover(market.get("turnover"), "港股成交", "港元",
+                                         price_pct=price_pct)},
         {"key": "breadth", "label": "涨跌家数",
          "text": _compose_overseas_breadth(market.get("breadth"), "港股")},
         {"key": "sectors", "label": "领涨 / 领跌板块",
@@ -5163,11 +5223,13 @@ def analyze_us(market: dict | None = None) -> dict:
     """最新美股六维度 AI 看盘。``market`` 缺省时先尝试实时采集，失败回退内置快照。"""
     market = market if market is not None else get_us_market()
     bias = _ashare_bias(market)
+    price_pct = _market_price_pct(market)
     points = [
         {"key": "indices", "label": "三大指数",
          "text": _compose_ashare_indices(market.get("indices") or [])},
         {"key": "turnover", "label": "美股成交额",
-         "text": _compose_named_turnover(market.get("turnover"), "美股成交", "美元")},
+         "text": _compose_named_turnover(market.get("turnover"), "美股成交", "美元",
+                                         price_pct=price_pct)},
         {"key": "breadth", "label": "涨跌家数",
          "text": _compose_overseas_breadth(market.get("breadth"), "美股")},
         {"key": "sectors", "label": "领涨 / 领跌板块",
@@ -5245,6 +5307,37 @@ def _hide_meta_text(html: str) -> str:
     cleaned, removed = meta_text.strip_meta_html(html)
     META_TEXT_HIDDEN[:] = removed
     return cleaned
+
+
+def _is_num_hl(text: str) -> bool:
+    """高亮内容是否属于「数字类」（数字/日期/分数，中文标签 ≤4 字）。
+
+    数字类高亮 2026-12-07 起去底（用户要求：数字不要绿色背景，文字保留）；
+    关键词高亮（算力硬件、美联储…）不含数字或中文过长，保持原绿底。
+    """
+    s = (text or "").strip()
+    if not re.search(r"\d", s):
+        return False
+    return len(re.findall(r"[一-鿿]", s)) <= 4
+
+
+def _mark_numeric_hl(html: str) -> str:
+    """给推送 HTML 里数字类的 ``tag``/``hl``（含 -d 变体）补 ``num`` class（去底）。
+
+    在 build_html 最后一层统一打标：各栏目生成逻辑不动，规则集中在一处。
+    只匹配不含嵌套标签的叶子 span，关键词高亮原样保留。
+    """
+    if not html:
+        return html
+
+    def _repl(match: re.Match) -> str:
+        classes, content = match.group(1), match.group(2)
+        if "num" in classes.split() or not _is_num_hl(content):
+            return match.group(0)
+        return f'<span class="{classes} num">{content}</span>'
+
+    # 只处理绿底/灰底（tag、tag-d、hl、hl-d）；tag-w 是白底中性 chip，不算彩色高亮
+    return re.sub(r'<span class="((?:tag|hl)(?:-d)?)">([^<]*)</span>', _repl, html)
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -5960,6 +6053,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         f'.lnk{{color:{ink};text-decoration:underline;text-decoration-color:{black};}}'
         f'.hl{{color:{black};background:{neon_green};padding:1px 3px;border-radius:3px;font-weight:700;}}'
         f'.hl-d{{color:#6b6b6b;background:#e8e8e8;padding:1px 3px;border-radius:3px;font-weight:700;}}'
+        f'.tag.num,.hl.num{{background:transparent;padding:0;border-radius:0;}}'
+        f'.tag-d.num,.hl-d.num{{background:transparent;padding:0;border-radius:0;}}'
         f'.txt{{margin-top:4px;color:{ink};font-size:13px;line-height:1.5;word-break:break-all;}}'
         f'.ftr{{margin-top:6px;padding-top:4px;border-top:1px solid {rule};color:{muted};font-size:10px;}}'
         f'.idx-cell{{text-align:center;width:25%;padding:5px 2px;}}'
@@ -6245,7 +6340,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         out = _render_full(*plan)
 
     # 说明 / 注解 / 解析 / 提醒类文字整段隐藏（规则见 meta_text.py）。
-    return _hide_meta_text(out)
+    # 数字类高亮去底（2026-12-07）：数字/日期 tag、hl 补 num class，关键词保持绿底。
+    return _hide_meta_text(_mark_numeric_hl(out))
 
 if __name__ == "__main__":
     print(f"开始抓取 {len(SOURCES)} 个数据源…")

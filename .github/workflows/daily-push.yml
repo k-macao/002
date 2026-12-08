@@ -39,4 +39,6 @@ jobs:
           HUMANIZER_MODE: polish
           # HUMANIZER_STRICT: "1"
           # SKIP_HUMANIZER_CHECK: "1"
+          # 同花顺金融数据（可选）：配置后 AI 看盘量价维度附量比实测；未配置自动退回成交额环比口径。
+          HITHINK_FINANCE_API_KEY: ${{ secrets.HITHINK_FINANCE_API_KEY }}
         run: python push_brief.py

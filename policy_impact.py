@@ -1876,7 +1876,15 @@ def page_section_html(impact: dict | None, as_of: str = "") -> str:
         return "neutral"
 
     def chip(text: str, press: bool = False) -> str:
-        return f'<mark class="press">{esc(text)}</mark>' if press else f'<mark>{esc(text)}</mark>'
+        # 数字高亮去底（2026-12-07）：数字/日期/分数加 num（透明底），关键词保持绿底
+        parts = []
+        s = str(text or "")
+        if re.search(r"\d", s) and len(re.findall(r"[一-鿿]", s)) <= 4:
+            parts.append("num")
+        if press:
+            parts.append("press")
+        cls = f' class="{" ".join(parts)}"' if parts else ""
+        return f"<mark{cls}>{esc(text)}</mark>"
 
     counts = impact.get("counts") or {}
     markets = impact.get("markets") or []

@@ -116,7 +116,7 @@ DATA_CLASSES = [
 ]
 
 # ---------------------------------------------------------------- 原子动作清单
-# 五步流程拆成 41 个原子动作，每个动作 = 一次可映射为工具调用的请求。
+# 五步流程拆成 42 个原子动作，每个动作 = 一次可映射为工具调用的请求。
 # 字段：编号 / 名称 / 工具动作 / 输入 / 产出 / 失败兜底
 _ACTIONS = {
     "1": {
@@ -209,6 +209,9 @@ _ACTIONS = {
              "明日可关注的业绩 / 政策 / 舆情标的池", "无事件则空池，不硬凑"),
             ("S3-05", "总仓位中枢", "strategy.position", "五维信号加权",
              "权益仓位中枢 0~100%，对比上一日变动", "上一日仓位缺失则只给中枢"),
+            ("S3-06", "量价配合指引", "strategy.price_volume", "S1-01 输出 + 同花顺指数行情",
+             "价 × 量四象限信号（量价齐升 / 缩量上涨 / 放量下跌 / 缩量下跌）与量比",
+             "同花顺未配置或失败时用东财/腾讯成交额环比代理，价或量缺失标「数据暂缺」"),
         ],
     },
     "4": {
@@ -858,6 +861,41 @@ def live_bundle(as_of=None, market=None, brief=None, feeds: dict | None = None) 
     else:
         note("两市成交额", "missing", "东方财富 / 腾讯证券", "成交额字段未取到")
 
+    # ── 量价配合（价 × 量四象限）：同花顺实测优先，成交额环比代理兜底 ──
+    # 2026-12-07 需求「同花顺行情接入后，本项目策略给出量价」：无 key / 失败不阻塞，
+    # 降级到东财/腾讯的成交额环比 + 三大指数涨跌均值，仍给出四象限信号。
+    try:
+        import hithink_feeds
+        classify_pv = hithink_feeds.classify_pv
+        pv = hithink_feeds.price_volume() if hithink_feeds.is_enabled() else {"error": "no key"}
+    except Exception as exc:
+        classify_pv = None
+        pv = {"error": str(exc)}
+    if isinstance(pv, dict) and pv.get("ok"):
+        bundle["price_volume"] = pv
+        note("量价配合", "live", pv.get("source") or "同花顺金融数据",
+             f"价 {pv.get('price_pct'):+.2f}% × 量比 {pv.get('vol_ratio'):.2f} "
+             f"→ {pv.get('label')}（{pv.get('signal')}）")
+    else:
+        pcts = [row.get("pct") for row in (indices or [])
+                if isinstance(row.get("pct"), (int, float))]
+        price_pct = round(sum(pcts) / len(pcts), 3) if pcts else None
+        amount, prev = _num((turnover or {}).get("amount")), _num((turnover or {}).get("prev"))
+        vol_change = (amount / prev - 1) if (amount is not None and prev) else None
+        if price_pct is not None and vol_change is not None and classify_pv:
+            signal, label = classify_pv(price_pct, vol_change)
+            bundle["price_volume"] = {
+                "ok": True, "source": "东财 / 腾讯（成交额环比代理）", "error": "",
+                "price_pct": price_pct, "vol_ratio": round(1 + vol_change, 3),
+                "signal": signal, "label": label,
+            }
+            note("量价配合", "proxy", "东方财富 / 腾讯证券（成交额环比）",
+                 f"同花顺不可用（{(pv or {}).get('error') or '未配置'}），代理口径："
+                 f"价 {price_pct:+.2f}% × 成交额环比 {vol_change * 100:+.1f}% → {label}")
+        else:
+            note("量价配合", "missing", "同花顺 / 东方财富 / 腾讯证券",
+                 (pv or {}).get("error") or "价或量数据缺失")
+
     pools = (feeds or {}).get("limit_pools") or {}
     # 快照兜底只在「日期就是目标交易日」时才用：昨天的涨停家数不能填进今天的日报。
     breadth = _breadth_from_feed(quote_feed, pools, market if market_ok else None)
@@ -1117,6 +1155,8 @@ def demo_bundle(as_of=DEMO_AS_OF) -> dict:
         {"field": "指数行情", "status": "live", "source": "示例数据包（离线构造）",
          "detail": "沪深300 / 中证500 / 中证1000"},
         {"field": "两市成交额", "status": "live", "source": "示例数据包（离线构造）", "detail": "含环比"},
+        {"field": "量价配合", "status": "live", "source": "示例数据包（离线构造）",
+         "detail": "价 × 量四象限（与示例指数涨跌、成交额环比自洽）"},
         {"field": "市场宽度", "status": "live", "source": "示例数据包（离线构造）",
          "detail": "涨跌家数 + 涨停 / 跌停"},
         {"field": "指数 PE / PB", "status": "live", "source": "示例数据包（离线构造）",
@@ -1161,6 +1201,10 @@ def demo_bundle(as_of=DEMO_AS_OF) -> dict:
              "close": 7855.63},
         ],
         "turnover": {"amount": 21380, "delta": 1840, "unit": "亿", "prev": 19540},
+        # 与上面示例自洽：价 = 三指数均值 (0.62+1.14+1.88)/3 ≈ +1.21%，量 = 21380/19540 ≈ 1.09
+        "price_volume": {"ok": True, "source": "示例数据包（离线构造）", "error": "",
+                         "price_pct": 1.213, "vol_ratio": 1.094,
+                         "signal": "看多", "label": "量价齐升"},
         "breadth": {"up_text": "超3600只", "down_text": "约1400只", "limit_up": 86, "limit_down": 4,
                     "broken": 22, "seal_rate": "79%",
                     "ladder": "某6连板（示例）", "hot_sectors": ["算力硬件", "半导体", "黄金"]},
@@ -2201,6 +2245,30 @@ def _strategy(bundle: dict, dims: list) -> dict:
                   else "当日没有强影响利好事件、超预期业绩或升温舆情，不硬凑标的池。",
     })
 
+    # 5 量价配合（2026-12-07：同花顺行情接入后策略给出量价；无实测 → 代理 → 暂缺）
+    raw_pv = bundle.get("price_volume") or {}
+    pv_signal = raw_pv.get("signal") or "中性"
+    pv_label = raw_pv.get("label") or "数据暂缺"
+    price_pct = _num(raw_pv.get("price_pct"))
+    vol_ratio = _num(raw_pv.get("vol_ratio"))
+    if raw_pv.get("ok") and price_pct is not None:
+        vol_text = f"量比 {vol_ratio:.2f}" if vol_ratio is not None else "成交额环比口径"
+        detail = (f"两市价 {price_pct:+.2f}% × {vol_text} → {pv_label}，"
+                  f"源：{raw_pv.get('source') or '数据暂缺'}。")
+        action = {
+            "量价齐升": "跟量做多：放量方向的指数增强优先，权益仓位上沿执行",
+            "缩量上涨": "持仓不追高，等放量确认再加权益仓位",
+            "放量下跌": "先降权益仓位，减高 beta 敞口，量能异常放大再核对新闻面",
+            "缩量下跌": "不抢反弹，留现金等承接信号",
+            "放量滞涨": "高抛低吸，控制单日敞口",
+            "量价平稳": "维持现有配置，按五维仓位中枢执行",
+        }.get(pv_label, "按五维仓位中枢执行")
+    else:
+        action = "量价数据暂缺，按五维仓位中枢执行"
+        detail = "同花顺行情与成交额环比均未取得，量价配合信号待数据。"
+    items.append({"key": "price_volume", "label": "量价配合", "signal": pv_signal,
+                  "title": action, "detail": detail})
+
     weights = SCORING["dimension_weights"]
     composite = sum(d["score"] * weights.get(d["key"], 0) for d in dims)
     position = round(_clamp(SCORING["position_base"] + SCORING["position_span"] * composite,
@@ -2718,7 +2786,8 @@ def render_markdown(report: dict) -> str:
     position = report["strategy"]["position"]
     delta_text = (f"，较上一日 {position['delta']:+d}pct" if position["delta"] is not None
                   else "，上一日仓位未取得")
-    lines.append(f"5. **总仓位建议**　`{position['signal']}`　权益仓位中枢 "
+    position_no = len(report["strategy"]["items"]) + 1   # 分策略逐条编号，总仓位收尾
+    lines.append(f"{position_no}. **总仓位建议**　`{position['signal']}`　权益仓位中枢 "
                  f"{position['value']}%{delta_text}")
     lines.append(f"   - {position['reason']}；区间 0~100%，下限 "
                  f"{SCORING['position_floor']}%、上限 {SCORING['position_cap']}%")
@@ -2794,7 +2863,7 @@ run = daily
 
 
 def plan() -> dict:
-    """执行方案：规则、五类数据源、41 个原子动作、阈值与兜底。"""
+    """执行方案：规则、五类数据源、42 个原子动作、阈值与兜底。"""
     steps = []
     for key in sorted(_ACTIONS):
         group = _ACTIONS[key]
