@@ -730,6 +730,215 @@
       </article>
     </section>
 
+    <section class="pixel-section" id="indicatorLibSection" data-column="指标公式库">
+      <div class="pixel-section-head">
+        <div><h2>指标公式库</h2></div>
+        <span class="ai-pill">10 指标的 AI 公式</span>
+      </div>
+      <article class="insight-card">
+        <p class="fx-intro">以下按原文顺序汇总这 10 个指标的核心用法、回测/实战要点，并提供可直接喂给 AI 写策略、回测脚本或 Pine Script / Python 的可读公式与规则逻辑（对于闭源/社区版指标，公式中以可量化的数学与状态机逻辑表达，便于 AI 直接转译为代码）。</p>
+        <div class="fx-item">
+          <h3>1. 半神 MACD（进场时机）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>通过零轴下方绿/红柱（或空头柱）的收缩判断下跌动能衰竭。价格创更低低点而柱体变短，构成底背离；连续多个波谷且后浪更浅为双背离 / 三背离（三背离更稀少、力度更强）。波谷深度需有明显差异（太接近说明动能变化不大，不计入）。</li>
+            <li><b>执行规则：</b>柱体开始缩短的第 1 根观察，第 2 根缩短收完确认后，下一根开盘进场。止损设于确认 K 线最低点下方 1 * ATR（或指标自带止损线），止盈设在止损幅度的 1.1 倍全平。</li>
+            <li><b>实战与周期：</b>BTC 2022 年 7 月至今回测（单笔止损约占账户 1%），仅日线与 4 小时计入手续费和滑点后仍为正期望；更小周期（如 15m、1h）因止损窄、摩擦成本高而失效。四小时图四年多仅出现 4 次三背离，均实现盈利。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: Demigod_MACD_Entry]</div>
+          <pre class="fx-formula"><code>Inputs: close, low, macd_hist, atr_14, risk_pct = 0.01, rr_tp = 1.1
+State:
+  - Detect swing lows (trough_1, trough_2, trough_3) where price makes lower lows:
+      price_low[t2] &lt; price_low[t1]  AND  abs(macd_hist[t2]) &lt; abs(macd_hist[t1])
+      AND significant_diff(price_low[t1], price_low[t2]) AND significant_diff(macd_hist[t1], macd_hist[t2])
+  - Triple divergence adds high-conviction flag when trough_3 extends lower low with shallower |macd_hist[t3]| &lt; |macd_hist[t2]|.
+  - Confirmation bar (bar_c): macd_hist is contracting on bar_{c-1} AND bar_c (both closed).
+Entry (Long, on open of bar_{c+1}):
+  - entry_price = open[c+1]
+  - stop_loss = min(low[c], indicator_stop_line) - 1.0 * atr_14[c]
+  - risk_dist = entry_price - stop_loss
+  - take_profit = entry_price + rr_tp * risk_dist
+Filter: timeframe IN {"4h", "1d"}; exclude low timeframes due to fee/slippage drag.</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>2. ATR（止损距离与仓位缩放）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>计算最近 14 根 K 线的平均真实波幅，只衡量波动幅度，不看涨跌方向。止损过窄容易被正常噪音扫出。</li>
+            <li><b>执行规则：</b>测量进场确认 K 线的振幅（或结合波动率）对比 ATR 分档设止损：振幅 &lt; 1 * ATR 放 1 倍 ATR 下方；1 ~ 2 * ATR 放 2 倍 ATR 下方；&gt; 2 * ATR 波动过大，仅在极高把握时进场并放 3 倍 ATR 下方。止损变宽时，按固定单笔亏损比例缩小仓位；使用半神 MACD 时优先沿用其自带止损线。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: ATR_Stop_And_Position_Size]</div>
+          <pre class="fx-formula"><code>Inputs: high, low, close, prev_close, entry_price, account_equity, risk_per_trade = 0.01, has_custom_stop = false
+TR[t] = max(high[t] - low[t], abs(high[t] - prev_close[t]), abs(low[t] - prev_close[t]))
+ATR_14 = SMA(TR, 14)
+bar_range = high[signal_bar] - low[signal_bar]
+ratio = bar_range / max(ATR_14, 1e-9)
+
+If has_custom_stop:
+  stop_price = custom_stop_line
+Else if ratio &lt; 1.0:
+  mult = 1.0
+Else if ratio &lt;= 2.0:
+  mult = 2.0
+Else:
+  // High volatility spike: require high conviction
+  mult = 3.0
+
+stop_price = entry_price - mult * ATR_14
+position_size = (account_equity * risk_per_trade) / max(entry_price - stop_price, 1e-9)</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>3. Vegas 隧道（趋势通道与回踩进场）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>以 EMA(144) 与 EMA(169) 构成主隧道，叠加 EMA(576)、EMA(676) 判断大级别方向，再用 EMA(12) 过滤假突破。</li>
+            <li><b>执行规则：</b>多头趋势下，隧道位于 576/676 上方且 EMA(12) 在隧道上方，回踩隧道附近做多。跌破隧道先看成交量：若放量达到前均量 3 倍以上（疑似大资金砸盘）立即止损；若缩量/平量则给 24 小时观察期，未收回再离场；跌破 EMA(676) 强制止损。止盈分批：达到 1:1 盈亏比先平一半，剩余仓位按规则跟踪持有；均线纠缠期少做，单段趋势最多进场 2 次。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: Vegas_Tunnel_Strategy]</div>
+          <pre class="fx-formula"><code>Inputs: close, volume, ema12, ema144, ema169, ema576, ema676, vol_ma, vol_spike_mult = 3.0
+tunnel_top = max(ema144, ema169)
+tunnel_bot = min(ema144, ema169)
+major_support = min(ema576, ema676)
+
+bull_regime = (tunnel_bot &gt; major_support) AND (ema12 &gt; tunnel_top)
+pullback_long = bull_regime AND (low &lt;= tunnel_top * 1.005) AND (close &gt;= tunnel_bot)
+
+Exit_Rules (Long):
+  - Hard_Stop: close &lt; ema676  -&gt; exit 100%
+  - Volume_Break_Stop: (close &lt; tunnel_bot) AND (volume &gt;= vol_spike_mult * vol_ma) -&gt; exit 100% immediately
+  - Grace_Period_Exit: (close &lt; tunnel_bot) AND (volume &lt; vol_spike_mult * vol_ma) -&gt; hold up to 24h; if still below tunnel_bot after 24h, exit remaining
+  - Partial_TP: when unrealized_gain &gt;= risk_per_unit (1:1 R), close 50% of position; trail/hold rest per trend rules</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>4. ADX 社区版（强趋势过滤 + 超卖回调金叉）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>ADXR/ADX 衡量趋势强度而非方向；将门槛从常规 25 提高到 50，只做单边动能强的段落，避免把下跌放量误判为做多动能，且需使用社区版算法（数值通常高于系统默认版）。</li>
+            <li><b>执行规则：</b>1 小时图做多需三者共振：价格位于 4 小时 EMA(200) 上方 + 社区版 ADX &gt; 50 + 随机 RSI（Stoch RSI）跌入 20 以下超卖区后出现双线金叉，于该 K 线收盘进场。止损设于画面止损线下方，止盈采用 1:1 分批离场。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: Community_ADX_StochRSI_Long]</div>
+          <pre class="fx-formula"><code>Inputs: close_1h, close_4h, ema200_4h, adx_community_1h, stoch_k, stoch_d, stop_line
+Condition_Trend_4H = close_4h &gt; ema200_4h
+Condition_Strength = adx_community_1h &gt; 50
+Condition_Pullback_Cross = (stoch_k[1] &lt; 20 OR stoch_d[1] &lt; 20) AND crossover(stoch_k, stoch_d)
+
+Entry_Long_On_Close = Condition_Trend_4H AND Condition_Strength AND Condition_Pullback_Cross
+Stop_Loss = stop_line
+Take_Profit_1 = entry_price + (entry_price - stop_price) * 1.0  // close 50% at 1:1</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>5. 超级趋势（SuperTrend 量价+AI版 + 震荡过滤）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>参数由默认 3 调紧至 2.5，线在价格下方偏多、上方偏空，收盘穿越翻转；结合成交量与 AI 颜色/标记（绿多/红空、三角刚翻多/圆点转绿或中继），阳线收盘进场，线可兼作移动止损。</li>
+            <li><b>执行规则：</b>叠加震荡识别指标（深度设为 10），当 K 线变橙色（处于震荡）时暂停超级趋势交易，待恢复绿/红状态后再参与（注意震荡初期指标识别存在几根 K 线滞后）。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: SuperTrend_AI_With_Chop_Filter]</div>
+          <pre class="fx-formula"><code>Inputs: atr_period = 10, mult = 2.5, chop_depth = 10, ai_bull_flag, ai_marker
+basic_upper = hl2 + mult * ATR(atr_period)
+basic_lower = hl2 - mult * ATR(atr_period)
+// Standard SuperTrend ratchet update for final_upper, final_lower, and supertrend_dir (+1 bull, -1 bear)
+
+is_chop_orange = chop_detector(depth = chop_depth) == "ORANGE"
+bull_candle = close &gt; open
+bull_signal = (supertrend_dir == 1) AND bull_candle AND (ai_bull_flag == true) AND (ai_marker IN {"TRIANGLE", "DOT"})
+
+Enter_Long_On_Close = (NOT is_chop_orange) AND bull_signal
+Trailing_Stop_Long = final_lower  // update ratcheting stop as trend advances</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>6. 洛伦兹分类（机器学习方向过滤器）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>利用类似洛伦兹距离的相似度度量，在历史 K 线中检索特征向量最接近当前 K 线的样本，按后续涨跌投票输出看涨/看跌倾向。</li>
+            <li><b>执行规则：</b>历史用法曾要求买入信号 + 阳线 + 收在 EMA(200) 上方，收盘进场、止损前 10 根低点（需等收盘定型，防盘中信号变化；且默认仅计算最近约 2000 根 K 线，历史信号可能随窗口滚动变化）。当前建议仅作方向过滤，与半神 MACD 或超级趋势同图配合，顺其最新多空倾向做单，不单独充当完整策略。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: Lorentzian_Classifier_Direction_Filter]</div>
+          <pre class="fx-formula"><code>Inputs: feature_vector_t, historical_window_N = 2000, k_neighbors = 8
+For i = 1 to historical_window_N:
+  // Lorentzian distance over normalized indicator features f_m
+  dist[i] = sum_m( log(1 + abs(feature_vector_t[m] - feature_vector_i[m])) )
+TopK = smallest_k(dist, k = k_neighbors)
+vote_score = sum_{j in TopK}( future_return_sign[j] )  // +1 up, -1 down
+
+lorentzian_bias = "BULL" if vote_score &gt; 0 else ("BEAR" if vote_score &lt; 0 else "NEUTRAL")
+// Use lorentzian_bias as a regime filter alongside Demigod MACD or SuperTrend rather than standalone execution.</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>7. 聪明钱指标（SMC：BOS / CHoCH / 订单块 / 平衡区）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>自动标注市场结构突破（BOS 延续趋势、CHoCH 潜在结构反转）与订单块（Order Block，大资金集中建仓/派发区）。做多优先在波段下半段（平衡区 Equilibrium 以下），回踩订单块时介入，止损放订单块下沿，目标看上方订单块。</li>
+            <li><b>实战警示：</b>文中提到 15 分钟周期结合枢轴点（Pivot Points）与聪明钱在 2025 年至今回测整体亏损，短周期高频噪音多，应谨慎或放弃该组合。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: SMC_OrderBlock_Equilibrium_Long]</div>
+          <pre class="fx-formula"><code>Inputs: swing_high, swing_low, bullish_ob_low, bullish_ob_high, next_ob_target
+equilibrium = (swing_high + swing_low) / 2.0
+structure_ok = (last_structure_tag == "BOS_BULL") OR (last_structure_tag == "CHOCH_BULL")
+in_discount_zone = close &lt; equilibrium
+retest_ob = (low &lt;= bullish_ob_high) AND (close &gt;= bullish_ob_low)
+
+Enter_Long = structure_ok AND in_discount_zone AND retest_ob
+Stop_Loss = bullish_ob_low - buffer
+Take_Profit = next_ob_target</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>8. 成交量分布（Volume Profile / POC）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>按价格轴统计成交量，成交最密集的价位称为 POC（Point of Control）。POC 往往形成阶段性支撑/阻力或震荡中枢，但也可能被快速击穿（如文中提及 2026 年 6 月 6.7 万位置仅停留一天即跌破）。</li>
+            <li><b>执行规则：</b>价格触及 POC 时先观察反应（下方上行视作阻力、下方下行视作支撑），再结合半神 MACD 背离、Vegas 隧道等信号共振决策；注意 TradingView 中“可见范围成交量分布”与“固定范围”工具的位置差异。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: Volume_Profile_POC_Confluence]</div>
+          <pre class="fx-formula"><code>Inputs: price_bins, volume_in_bin, confluence_signals
+POC_price = argmax_{p in price_bins}( volume_in_bin[p] )
+near_poc = abs(close - POC_price) / POC_price &lt;= poc_tolerance
+
+// Require multi-indicator confluence (e.g., Demigod MACD divergence or Vegas tunnel proximity)
+Action_Long = near_poc AND (close &gt;= POC_price) AND (demigod_bull_div OR near_vegas_tunnel)
+Action_Short = near_poc AND (close &lt;= POC_price) AND (demigod_bear_div OR near_vegas_tunnel)</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>9. 努力与结果（Effort vs. Result，威科夫量价）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>衡量成交量（“努力”）与价格位移（“结果”）是否匹配。若成交量放大但价格滞涨/走不动，说明遭遇强阻力或主力吸收，趋势可能转弱/反转，在关键支撑阻力位附近尤为关键。</li>
+            <li><b>执行规则：</b>指标上下阈值设为 ±30。做多需结合 MACD 与价格底背离（前后波谷幅度差异需适中，如约 2 ~ 3 倍，过大如 5 倍以上不计入），且在指标处于 -30 下方发生主线穿信号线金叉时，于该根 K 线收盘进场；止损放成交量支撑阻力指标标出的支撑下方，1:1 出半，余仓看阻力位。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: Effort_Vs_Result_Reversal_Long]</div>
+          <pre class="fx-formula"><code>Inputs: volume, price_move, effort_result_osc, macd_line, signal_line, support_level, resistance_level
+high_effort_low_result = (volume &gt; vol_ma * 1.5) AND (abs(price_move) &lt; small_move_threshold)
+osc_oversold_cross = (effort_result_osc &lt; -30) AND crossover(macd_line, signal_line)
+trough_ratio_ok = valid_trough_ratio(trough_prev, trough_curr, min_ratio = 1.5, max_ratio = 3.5)
+
+Enter_Long_On_Close = bull_macd_divergence AND trough_ratio_ok AND osc_oversold_cross AND high_effort_low_result
+Stop_Loss = support_level
+Take_Profit_1 = entry_price + (entry_price - stop_price) * 1.0  // close 50%
+Take_Profit_2 = resistance_level</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>10. 三十合一综合体（多指标集成与去重）</h3>
+          <ul class="fx-points">
+            <li><b>核心逻辑：</b>将 30 余个常用指标整合进单个脚本，绕开免费版单图指标数量限制。</li>
+            <li><b>执行规则：</b>选择 1 个领先指标触发信号 + 勾选多个确认指标，若确认指标在 3 根 K 线内共振跟进则触发买卖信号，否则作废；止损按第 2 条的 ATR 分档规则执行。关键原则：避免挑选计算逻辑高度同质化的确认指标（例如同时用 MACD 和 RSI，两者均基于收盘价衍生，易出现重复计数与假共振）。</li>
+          </ul>
+          <div class="fx-formula-name">[AI Formula: Thirty_In_One_Confluence_Engine]</div>
+          <pre class="fx-formula"><code>Inputs: lead_signal, confirm_signals_list[1..M], window_bars = 3, atr_stop_rule
+trigger_bar = index_of_true(lead_signal)
+confirmed = false
+
+If trigger_bar IS NOT NULL:
+  For k = 0 to window_bars:
+    If all(confirm_signals_list[m] == true for m in 1..M at bar (trigger_bar + k)):
+      confirmed = true
+      break
+
+Signal_Final = confirmed ? lead_signal_direction : "NONE"
+Stop_Loss = atr_stop_rule(entry_bar = signal_bar)</code></pre>
+        </div>
+        <div class="fx-item">
+          <h3>整体搭配建议</h3>
+          <ul class="fx-points">
+            <li><b>分工组合（2～3 个互补维度即可）：</b>不要把所有指标堆满屏幕。建议按 “趋势/环境过滤 + 进场触发 + 波动率止损” 组合（例如：Vegas 隧道/ADX 定大方向 + 半神 MACD/超级趋势找进场 + ATR 定止损仓位）。</li>
+            <li><b>先定风控与周期：</b>无论用哪个指标，先核对回测周期的手续费/滑点承受度，再按单笔固定风险控制仓位。</li>
+          </ul>
+          <p class="fx-closing">如果你打算把其中某个指标写成 TradingView Pine Script 或 Python 回测脚本，告诉我你用的周期和标的，我可以帮你把对应的逻辑细化成完整代码。</p>
+        </div>
+        <div class="insight-foot" data-meta="1"><span>指标公式为原文整理的可转译逻辑（数学与状态机表达），非实盘信号；回测结论与参数以原文周期与手续费口径为准</span></div>
+      </article>
+    </section>
+
     <footer>
       <strong>作者：章鱼 ai</strong>
     </footer>

@@ -74,7 +74,7 @@ window.META_TEXT_RULES = {
   var ANY = new RegExp('(?:' + SENTENCE.source + ')|(?:' + CLAUSE.source + ')');
   var SPLIT = /(?<=[。；！？])/;
   var CLS = /(?<=[，,　])/;
-  var PROTECT = { deaiSection: 1, humanizerSection: 1, quantActions: 1 };
+  var PROTECT = { deaiSection: 1, humanizerSection: 1, quantActions: 1, indicatorLibSection: 1 };
   var META_BLOCKS = '[data-meta], .insight-foot, .quant-notice, .bigv-notice, .group-note,' +
                     ' .note, .foot, .hint, .ev, .ftr, .sub, .quant-dim-note, small, summary,' +
                     ' li, p';
