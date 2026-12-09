@@ -71,10 +71,10 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import big_v_analysis
 import deepseek_search
 import indie_radar
+import indicator_lab
 import quant_daily
 import policy_impact
 from urllib.parse import urlencode, urljoin
@@ -5341,37 +5341,64 @@ def _mark_numeric_hl(html: str) -> str:
     return re.sub(r'<span class="((?:tag|hl)(?:-d)?)">([^<]*)</span>', _repl, html)
 
 
-def _indicator_lib_card(level: int = 2) -> str:
-    """「指标公式库」推送卡：复用 index.html #indicatorLibSection 的正文与公式块。
+def _indicator_lab_card(level: int = 2) -> str:
+    """「指标实测」卡：公式库 10 指标 × 同花顺看盘四指数日K（结果 / 解读 / 调研）。
 
-    页面栏目与推送共用同一份内容（单一事实源，避免两处维护漂移）。
-    随容量档位收敛：2 = 正文 + 公式块全量；1 = 只留正文（公式块让位）；0 = 整段省略。
-    index.html 缺失或段落结构变化时静默省略，绝不阻塞推送。
+    用户口径（2026-12-07）：推送要的是用公式库分析同花顺数据的结果，不是公式过程。
+    level 2 = 全量（果 + 解 + 调研）；1 = 只留结果矩阵；0 = 整段让位（容量最后一档）。
+    无 key / 接口失败 → ""，与同花顺量价同款降级，绝不阻塞推送。
     """
     if level <= 0:
         return ""
     try:
-        page = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
+        report = indicator_lab.analyze()
     except Exception:
         return ""
-    section = re.search(r'<section[^>]*\bid="indicatorLibSection"[^>]*>(.*?)</section>',
-                        page, re.S)
-    if not section:
+    if not isinstance(report, dict) or not report.get("ok"):
         return ""
-    article = re.search(r'<article class="insight-card">(.*?)</article>',
-                        section.group(1), re.S)
-    if not article:
+    short = {code: s for code, _n, s in indicator_lab.LAB_INDICES}
+    parts = []
+    for index, row in enumerate(report.get("rows") or [], 1):
+        cells = []
+        for meta in report.get("indices") or []:
+            state = (row.get("by_code") or {}).get(meta.get("code"))
+            if not state:
+                continue
+            signal = state.get("signal") or "中性"
+            cls = "tag" if signal == "看多" else ("tag-d" if signal == "看空" else "tag-w")
+            cells.append(f'{short.get(meta.get("code"), meta.get("name"))} '
+                         f'<span class="{cls}">{_esc(signal)}</span> '
+                         f'{_esc(state.get("result") or "")}')
+        if not cells:
+            continue
+        approx = " · 近似" if row.get("approx") else ""
+        parts.append(
+            f'<tr><td colspan="2" class="td-hdr">'
+            f'<span class="tag">{index:02d} {_esc(row.get("title") or "")}</span> '
+            f'<span class="sub">{_esc(row.get("sub") or "")}{approx}</span></td></tr>'
+            f'<tr><td class="td-n">果</td><td class="td-p">{"；".join(cells)}</td></tr>')
+        if level >= 2:
+            parts.append(f'<tr><td class="td-n">解</td>'
+                         f'<td class="td-t">{_esc(row.get("interp") or "")}</td></tr>')
+    if level >= 2:
+        notes_html = "".join(
+            f'<div class="ev">· {_esc(note)}</div>' for note in report.get("notes") or [])
+        parts.append(
+            '<tr><td colspan="2" class="td-hdr"><span class="tag">调研</span> '
+            '<span class="sub">跨指标 × 跨指数综述</span></td></tr>'
+            f'<tr><td class="td-n">研</td><td class="td-t">'
+            f'{_esc(report.get("synthesis") or "")}{notes_html}</td></tr>')
+    if not parts:
         return ""
-    body = article.group(1)
-    body = re.sub(r'<div class="insight-foot".*?</div>', "", body, flags=re.S)
-    if level == 1:
-        body = re.sub(r'<div class="fx-formula-name">.*?</pre>', "", body, flags=re.S)
-    # 用 <section id> 包一层：meta_text 按 id 整段保护（正文含「阈值」等规则词，
-    # 不包会被当成说明文字删句），页面与推送两侧的保护名单都已登记该 id。
+    count = len(report.get("indices") or [])
+    as_of = report.get("as_of") or ""
+    # <section id> 包住表格：meta_text 按 id 整段保护（库内规则词不被当说明文字删）
     return (
-        '<div class="card"><div class="hdr"><span class="tag">指标公式库</span>'
-        '<span class="sub">10 个指标 · 正文与可转译公式</span></div>'
-        f'<section id="indicatorLibSection">{body}</section></div>'
+        '<div class="card"><div class="hdr"><span class="tag">指标实测</span>'
+        f'<span class="sub">10 指标 × {count} 指数 · 同花顺日K · {_esc(as_of)}</span></div>'
+        '<section id="indicatorLabSection"><table class="tbl">'
+        + "".join(parts) +
+        '</table></section></div>'
     )
 
 
@@ -6100,17 +6127,6 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         f'.bdr-l{{border-left:1px solid {rule};}}'
         f'.mkt{{margin-top:8px;padding-top:6px;border-top:1px solid {rule};}}'
         f'.mkt-h{{margin:2px 0 4px;}}'
-        f'.fx-intro{{margin:0 0 6px;color:{ink};font-size:12px;line-height:1.6;}}'
-        f'.fx-item{{padding:8px 0;border-top:1px solid {rule};}}'
-        f'.fx-item:first-of-type{{border-top:none;padding-top:2px;}}'
-        f'.fx-item h3{{margin:0 0 4px;color:{ink};font-size:12.5px;font-weight:700;}}'
-        f'.fx-points{{margin:0;padding-left:16px;}}'
-        f'.fx-points li{{color:{ink};font-size:11.5px;line-height:1.6;margin-bottom:3px;}}'
-        f'.fx-formula-name{{margin:6px 0 3px;color:{muted};font-family:monospace;font-size:10px;}}'
-        f'.fx-formula{{margin:0;padding:6px 8px;background:{paper_lift};'
-        f'border-left:3px solid {neon_green};color:{ink};font-family:monospace;'
-        f'font-size:10px;line-height:1.5;white-space:pre-wrap;}}'
-        f'.fx-closing{{margin:6px 0 0;color:{muted};font-size:11px;line-height:1.6;}}'
         f'</style>'
     )
 
@@ -6362,7 +6378,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + opportunities_card
             + _render_indie_radar(deep_level)
             + _render_big_v(deep_level)
-            + _indicator_lib_card(deep_level)
+            + _indicator_lab_card(deep_level)
             + _news_card(per_source)
             + f'<div style="margin:8px 0 0;color:{muted};font-size:10px;text-align:center;">数据仅供参考，不构成投资建议</div>'
             + f'<div style="margin:6px 0 0;padding:6px 4px 0;border-top:1px solid {rule};color:{ink};font-size:10px;text-align:center;font-weight:700;">{_esc(author)}</div>'

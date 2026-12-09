@@ -13,6 +13,7 @@ import unittest
 from datetime import date, datetime, timezone
 
 import sources
+from test_indicator_lab import FakeHithinkMixin
 
 
 # 模拟 rebang.vip 聚合页的服务端渲染结构：<a href> 指回源头站 + 内部导航噪音。
@@ -2773,8 +2774,8 @@ class MarketFreshnessTest(unittest.TestCase):
         self.assertTrue(fresh.get("forced"))
 
 
-class IndicatorLibPushTest(_NewsCardOn, unittest.TestCase):
-    """「指标公式库」随推送走：正文 + 10 个公式块，顺序与容量收敛都要守住。"""
+class IndicatorLabPushTest(FakeHithinkMixin, _NewsCardOn, unittest.TestCase):
+    """「指标实测」卡随推送走：公式库 × 同花顺日K 的结果 / 解读 / 调研，顺序与档位门槛。"""
 
     def _brief(self):
         return {name: sources._demo_items(name)[:3] for name in sources.SOURCES}
@@ -2786,46 +2787,49 @@ class IndicatorLibPushTest(_NewsCardOn, unittest.TestCase):
             us_review=sources.analyze_us(market=sources._US_SNAPSHOT),
         )
 
-    def test_default_push_contains_full_indicator_content(self):
+    def test_default_push_contains_lab_card(self):
         out = sources.build_html(self._brief(), **self._kanpan())
-        # 标题、正文三行、10 个公式块、规则句（阈值句不被 strip_meta 删）
-        self.assertIn('<span class="tag">指标公式库</span>', out)
-        self.assertIn("以下按原文顺序汇总", out)
-        self.assertIn("止损设于确认 K 线最低点下方", out)
-        self.assertEqual(out.count('class="fx-formula-name"'), 10)
-        self.assertIn("Demigod_MACD_Entry", out)
-        self.assertIn("指标上下阈值设为 ±30", out)
-        # 页面脚注（来源 / 更新时间）不进推送
-        self.assertNotIn('class="insight-foot"', out)
-        # 不被「说明文字」清理误伤：卡片在 strip 之后仍然完整
-        self.assertNotIn('id="indicatorLibSection"></section>', out)
+        # 卡头、10 行结果、10 行解读、调研块、保护 section
+        self.assertIn('<span class="tag">指标实测</span>', out)
+        self.assertEqual(out.count('td-n">果</td>'), 10)
+        self.assertEqual(out.count('td-n">解</td>'), 10)
+        self.assertEqual(out.count('td-n">研</td>'), 1)
+        self.assertIn('id="indicatorLabSection"', out)
+        self.assertIn("共振", out)                 # 调研综述进了推送
+        self.assertIn("近似口径", out)             # 口径说明进了推送
+        self.assertIn("上证", out)                 # 四指数短名
+        # 静态公式卡（过程）已按用户口径撤出推送
+        self.assertNotIn('<span class="tag">指标公式库</span>', out)
+        self.assertNotIn('class="fx-formula-name"', out)
 
     def test_card_sits_between_bigv_and_news(self):
         out = sources.build_html(self._brief(), **self._kanpan())
         i_big = out.index('tag">大 V 分析')
-        i_lib = out.index('<span class="tag">指标公式库</span>')
+        i_lab = out.index('<span class="tag">指标实测</span>')
         i_news = out.index('<span class="tag">全网快讯</span>')
-        self.assertTrue(i_big < i_lib < i_news,
-                        f"顺序应为 大V → 指标公式库 → 全网快讯，实际 {i_big} {i_lib} {i_news}")
+        self.assertTrue(i_big < i_lab < i_news,
+                        f"顺序应为 大V → 指标实测 → 全网快讯，实际 {i_big} {i_lab} {i_news}")
 
     def test_capacity_gates_level(self):
         # 容量档 0：整段让位（免费额度挤不下时的收敛口径）
-        self.assertEqual(sources._indicator_lib_card(0), "")
-        # 档 1：正文留、公式块让位
-        lv1 = sources._indicator_lib_card(1)
-        self.assertIn('<span class="tag">指标公式库</span>', lv1)
-        self.assertIn("柱体开始缩短", lv1)
-        self.assertNotIn('class="fx-formula-name"', lv1)
-        # 档 2：全量 10 个公式块
-        lv2 = sources._indicator_lib_card(2)
-        self.assertEqual(lv2.count('class="fx-formula-name"'), 10)
-        self.assertIn("Demigod_MACD_Entry", lv2)
+        self.assertEqual(sources._indicator_lab_card(0), "")
+        # 档 1：只留结果矩阵（解读 / 调研让位）
+        lv1 = sources._indicator_lab_card(1)
+        self.assertIn('<span class="tag">指标实测</span>', lv1)
+        self.assertEqual(lv1.count('td-n">果</td>'), 10)
+        self.assertNotIn('td-n">解</td>', lv1)
+        self.assertNotIn("调研", lv1)
+        # 档 2：全量果 + 解 + 调研
+        lv2 = sources._indicator_lab_card(2)
+        self.assertEqual(lv2.count('td-n">解</td>'), 10)
+        self.assertIn("跨指标 × 跨指数综述", lv2)
+        self.assertGreater(len(lv2), len(lv1))
 
     def test_minimal_push_drops_card(self):
         # 压到最后一档（deep_level=0）时卡片整段让位，主栏目仍在
         out = sources.build_html(self._brief(), **self._kanpan(), max_length=1)
-        self.assertNotIn('<span class="tag">指标公式库</span>', out)
-        self.assertNotIn('class="fx-formula-name"', out)
+        self.assertNotIn('<span class="tag">指标实测</span>', out)
+        self.assertNotIn('id="indicatorLabSection"', out)
         self.assertIn("AI 每日总结", out)
         self.assertIn("作者：章鱼 ai", out)
 
