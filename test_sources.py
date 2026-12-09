@@ -2773,5 +2773,62 @@ class MarketFreshnessTest(unittest.TestCase):
         self.assertTrue(fresh.get("forced"))
 
 
+class IndicatorLibPushTest(_NewsCardOn, unittest.TestCase):
+    """「指标公式库」随推送走：正文 + 10 个公式块，顺序与容量收敛都要守住。"""
+
+    def _brief(self):
+        return {name: sources._demo_items(name)[:3] for name in sources.SOURCES}
+
+    def _kanpan(self):
+        return dict(
+            review=sources.analyze_ashare(market=sources._ASHARE_SNAPSHOT),
+            hk_review=sources.analyze_hk(market=sources._HK_SNAPSHOT),
+            us_review=sources.analyze_us(market=sources._US_SNAPSHOT),
+        )
+
+    def test_default_push_contains_full_indicator_content(self):
+        out = sources.build_html(self._brief(), **self._kanpan())
+        # 标题、正文三行、10 个公式块、规则句（阈值句不被 strip_meta 删）
+        self.assertIn('<span class="tag">指标公式库</span>', out)
+        self.assertIn("以下按原文顺序汇总", out)
+        self.assertIn("止损设于确认 K 线最低点下方", out)
+        self.assertEqual(out.count('class="fx-formula-name"'), 10)
+        self.assertIn("Demigod_MACD_Entry", out)
+        self.assertIn("指标上下阈值设为 ±30", out)
+        # 页面脚注（来源 / 更新时间）不进推送
+        self.assertNotIn('class="insight-foot"', out)
+        # 不被「说明文字」清理误伤：卡片在 strip 之后仍然完整
+        self.assertNotIn('id="indicatorLibSection"></section>', out)
+
+    def test_card_sits_between_bigv_and_news(self):
+        out = sources.build_html(self._brief(), **self._kanpan())
+        i_big = out.index('tag">大 V 分析')
+        i_lib = out.index('<span class="tag">指标公式库</span>')
+        i_news = out.index('<span class="tag">全网快讯</span>')
+        self.assertTrue(i_big < i_lib < i_news,
+                        f"顺序应为 大V → 指标公式库 → 全网快讯，实际 {i_big} {i_lib} {i_news}")
+
+    def test_capacity_gates_level(self):
+        # 容量档 0：整段让位（免费额度挤不下时的收敛口径）
+        self.assertEqual(sources._indicator_lib_card(0), "")
+        # 档 1：正文留、公式块让位
+        lv1 = sources._indicator_lib_card(1)
+        self.assertIn('<span class="tag">指标公式库</span>', lv1)
+        self.assertIn("柱体开始缩短", lv1)
+        self.assertNotIn('class="fx-formula-name"', lv1)
+        # 档 2：全量 10 个公式块
+        lv2 = sources._indicator_lib_card(2)
+        self.assertEqual(lv2.count('class="fx-formula-name"'), 10)
+        self.assertIn("Demigod_MACD_Entry", lv2)
+
+    def test_minimal_push_drops_card(self):
+        # 压到最后一档（deep_level=0）时卡片整段让位，主栏目仍在
+        out = sources.build_html(self._brief(), **self._kanpan(), max_length=1)
+        self.assertNotIn('<span class="tag">指标公式库</span>', out)
+        self.assertNotIn('class="fx-formula-name"', out)
+        self.assertIn("AI 每日总结", out)
+        self.assertIn("作者：章鱼 ai", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
