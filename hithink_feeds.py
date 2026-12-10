@@ -160,7 +160,10 @@ def index_snapshot(codes: tuple | list = TWO_MARKET_CODES) -> dict:
 
 
 def index_klines(code: str, days: int = 12) -> dict:
-    """单指数日 K：``{ok, source, bars: [{date_ms, close, volume, turnover}], error}``。"""
+    """单指数日 K：``{ok, source, bars: [{date_ms, open, high, low, close, volume, turnover}], error}``。
+
+    open/high/low 供指标实验室（indicator_lab）算 ATR / 超级趋势 / POC 等；缺字段保持 None 不补零。
+    """
     code = _norm_code(code)
     if not code:
         return {"ok": False, "source": SOURCE, "bars": [], "error": "no code"}
@@ -177,6 +180,9 @@ def index_klines(code: str, days: int = 12) -> dict:
     for row in items if isinstance(items, list) else []:
         bars.append({
             "date_ms": _num(row.get("date_ms")),
+            "open": _num(row.get("open_price")),
+            "high": _num(row.get("high_price")),
+            "low": _num(row.get("low_price")),
             "close": _num(row.get("close_price")),
             "volume": _num(row.get("volume")),
             "turnover": _num(row.get("turnover")),

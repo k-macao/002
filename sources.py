@@ -74,6 +74,7 @@ from datetime import datetime, timedelta, timezone
 import big_v_analysis
 import deepseek_search
 import indie_radar
+import indicator_lab
 import quant_daily
 import policy_impact
 from urllib.parse import urlencode, urljoin
@@ -5340,6 +5341,67 @@ def _mark_numeric_hl(html: str) -> str:
     return re.sub(r'<span class="((?:tag|hl)(?:-d)?)">([^<]*)</span>', _repl, html)
 
 
+def _indicator_lab_card(level: int = 2) -> str:
+    """「指标实测」卡：公式库 10 指标 × 同花顺看盘四指数日K（结果 / 解读 / 调研）。
+
+    用户口径（2026-12-07）：推送要的是用公式库分析同花顺数据的结果，不是公式过程。
+    level 2 = 全量（果 + 解 + 调研）；1 = 只留结果矩阵；0 = 整段让位（容量最后一档）。
+    无 key / 接口失败 → ""，与同花顺量价同款降级，绝不阻塞推送。
+    """
+    if level <= 0:
+        return ""
+    try:
+        report = indicator_lab.analyze()
+    except Exception:
+        return ""
+    if not isinstance(report, dict) or not report.get("ok"):
+        return ""
+    short = {code: s for code, _n, s in indicator_lab.LAB_INDICES}
+    parts = []
+    for index, row in enumerate(report.get("rows") or [], 1):
+        cells = []
+        for meta in report.get("indices") or []:
+            state = (row.get("by_code") or {}).get(meta.get("code"))
+            if not state:
+                continue
+            signal = state.get("signal") or "中性"
+            cls = "tag" if signal == "看多" else ("tag-d" if signal == "看空" else "tag-w")
+            cells.append(f'{short.get(meta.get("code"), meta.get("name"))} '
+                         f'<span class="{cls}">{_esc(signal)}</span> '
+                         f'{_esc(state.get("result") or "")}')
+        if not cells:
+            continue
+        approx = " · 近似" if row.get("approx") else ""
+        parts.append(
+            f'<tr><td colspan="2" class="td-hdr">'
+            f'<span class="tag">{index:02d} {_esc(row.get("title") or "")}</span> '
+            f'<span class="sub">{_esc(row.get("sub") or "")}{approx}</span></td></tr>'
+            f'<tr><td class="td-n">果</td><td class="td-p">{"；".join(cells)}</td></tr>')
+        if level >= 2:
+            parts.append(f'<tr><td class="td-n">解</td>'
+                         f'<td class="td-t">{_esc(row.get("interp") or "")}</td></tr>')
+    if level >= 2:
+        notes_html = "".join(
+            f'<div class="ev">· {_esc(note)}</div>' for note in report.get("notes") or [])
+        parts.append(
+            '<tr><td colspan="2" class="td-hdr"><span class="tag">调研</span> '
+            '<span class="sub">跨指标 × 跨指数综述</span></td></tr>'
+            f'<tr><td class="td-n">研</td><td class="td-t">'
+            f'{_esc(report.get("synthesis") or "")}{notes_html}</td></tr>')
+    if not parts:
+        return ""
+    count = len(report.get("indices") or [])
+    as_of = report.get("as_of") or ""
+    # <section id> 包住表格：meta_text 按 id 整段保护（库内规则词不被当说明文字删）
+    return (
+        '<div class="card"><div class="hdr"><span class="tag">指标实测</span>'
+        f'<span class="sub">10 指标 × {count} 指数 · 同花顺日K · {_esc(as_of)}</span></div>'
+        '<section id="indicatorLabSection"><table class="tbl">'
+        + "".join(parts) +
+        '</table></section></div>'
+    )
+
+
 def _env_flag(name: str, default: bool) -> bool:
     """布尔环境变量：显式写了才按值判定（1/true/yes/on 为真），没写用默认值。"""
     raw = os.environ.get(name)
@@ -6316,6 +6378,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + opportunities_card
             + _render_indie_radar(deep_level)
             + _render_big_v(deep_level)
+            + _indicator_lab_card(deep_level)
             + _news_card(per_source)
             + f'<div style="margin:8px 0 0;color:{muted};font-size:10px;text-align:center;">数据仅供参考，不构成投资建议</div>'
             + f'<div style="margin:6px 0 0;padding:6px 4px 0;border-top:1px solid {rule};color:{ink};font-size:10px;text-align:center;font-weight:700;">{_esc(author)}</div>'

@@ -122,6 +122,14 @@ class ElementTest(unittest.TestCase):
         cleaned, _ = mt.strip_meta_html(html)
         self.assertIn("41 个动作", cleaned)
 
+    def test_indicator_lab_section_is_protected(self):
+        # 推送卡「指标实测」按 id 整段保护：库内规则词（阈值）不被当说明文字删
+        html = ('<section id="indicatorLabSection"><p>指标上下阈值设为 ±30 的规则句</p></section>'
+                '<p>这句含阈值，该被删掉</p>')
+        cleaned, _ = mt.strip_meta_html(html)
+        self.assertIn("阈值设为 ±30", cleaned)
+        self.assertNotIn("该被删掉", cleaned)
+
     def test_idempotent(self):
         html = ('<div class="card"><div class="ev">· 采集口径：实测 1 项</div>'
                 '<div class="txt">涨停 77 家</div></div>')
