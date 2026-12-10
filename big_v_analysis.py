@@ -291,14 +291,21 @@ def _ascii_pattern(keyword: str) -> re.Pattern:
     return re.compile(r"(?<![a-z0-9])" + stem + r"(?![a-z0-9])")
 
 
+@lru_cache(maxsize=None)
+def _kw_is_ascii(keyword: str) -> bool:
+    """词库固定：ASCII 分类只算一次（原先每次命中判定都 walk 一遍关键词）。"""
+    return keyword.isascii()
+
+
 def _hit(title: str, lower: str, keyword: str) -> bool:
-    if keyword.isascii():
+    if _kw_is_ascii(keyword):
         return bool(_ascii_pattern(keyword).search(lower))
     return keyword in title
 
 
+@lru_cache(maxsize=8192)
 def _norm_title(title: str) -> str:
-    """跨源去重键：忽略大小写、空白与标点，保留中英文字符。"""
+    """跨源去重键：忽略大小写、空白与标点，保留中英文字符。按标题缓存。"""
     return re.sub(r"[\s\W_]+", "", title.lower(), flags=re.UNICODE) or title.lower()
 
 
@@ -306,6 +313,41 @@ def _as_of(value) -> str:
     if isinstance(value, date):
         return value.isoformat()
     return str(value or date.today().isoformat())
+
+
+@lru_cache(maxsize=8192)
+def _title_profile(title: str, lower: str) -> tuple:
+    """单标题的命中画像 (升级词数, 降温词数, 领域名序列, 领域分, 主题序列, 主题分)。
+
+    纯词库计算、按标题缓存：同一批标题在 analyze_brief / analyze_big_v / 推送多档
+    重渲染里反复采集时不再逐词重扫（输出与逐词求和完全一致）。
+    """
+    escalation = sum(1 for kw in ESCALATION_WORDS if _hit(title, lower, kw))
+    deescalation = sum(1 for kw in DEESCALATION_WORDS if _hit(title, lower, kw))
+    domains: list = []
+    domain_scores: dict = {}
+    for domain, rule in DOMAIN_RULES.items():
+        score = sum(1 for kw in rule["keywords"] if _hit(title, lower, kw))
+        if score > 0:
+            domains.append(domain)
+            domain_scores[domain] = score
+    themes: list = []
+    theme_scores: dict = {}
+    for theme in THEMES:
+        score = sum(1 for kw in theme["keywords"] if _hit(title, lower, kw))
+        if score > 0:
+            themes.append(theme["key"])
+            theme_scores[theme["key"]] = score
+    # 主题命中意味着至少属于该主题的领域，避免标题只命中英文主题词时丢失领域。
+    for theme in THEMES:
+        if theme["key"] not in themes:
+            continue
+        for domain in theme["domains"]:
+            if domain not in domains:
+                domains.append(domain)
+                domain_scores[domain] = max(1, theme_scores[theme["key"]])
+    return (escalation, deescalation, tuple(domains),
+            tuple(domain_scores.items()), tuple(themes), tuple(theme_scores.items()))
 
 
 def _collect(brief: dict, section_lookup: Callable[[str], str] | None = None) -> list:
@@ -339,40 +381,21 @@ def _collect(brief: dict, section_lookup: Callable[[str], str] | None = None) ->
                     rec["sources"].append(source_name)
                 continue
             lower = title.lower()
+            (escalation, deescalation, domains, domain_pairs,
+             themes, theme_pairs) = _title_profile(title, lower)
             records[key] = {
                 "title": title,
                 "url": url,
                 "sources": [source_name],
                 "mentions": 1,
                 "section": section,
-                "domains": [],
-                "domain_scores": {},
-                "themes": [],
-                "theme_scores": {},
-                "escalation": sum(1 for kw in ESCALATION_WORDS if _hit(title, lower, kw)),
-                "deescalation": sum(1 for kw in DEESCALATION_WORDS if _hit(title, lower, kw)),
+                "domains": list(domains),
+                "domain_scores": dict(domain_pairs),
+                "themes": list(themes),
+                "theme_scores": dict(theme_pairs),
+                "escalation": escalation,
+                "deescalation": deescalation,
             }
-            rec = records[key]
-            for domain, rule in DOMAIN_RULES.items():
-                score = sum(1 for kw in rule["keywords"] if _hit(title, lower, kw))
-                if score > 0:
-                    rec["domains"].append(domain)
-                    rec["domain_scores"][domain] = score
-            for theme in THEMES:
-                score = sum(1 for kw in theme["keywords"] if _hit(title, lower, kw))
-                if score > 0:
-                    rec["themes"].append(theme["key"])
-                    rec["theme_scores"][theme["key"]] = score
-            # 主题命中意味着至少属于该主题的领域，避免标题只命中英文主题词时丢失领域。
-            for theme in THEMES:
-                if theme["key"] not in rec["themes"]:
-                    continue
-                for domain in theme["domains"]:
-                    if domain not in rec["domains"]:
-                        rec["domains"].append(domain)
-                        rec["domain_scores"][domain] = max(
-                            1, rec["theme_scores"][theme["key"]]
-                        )
     return [rec for rec in records.values() if rec["domains"]]
 
 
