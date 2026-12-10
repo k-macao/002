@@ -14,6 +14,7 @@ import html as _html
 import json
 import os
 import re
+from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -1001,16 +1002,25 @@ def _remaining_text(days: int) -> str:
     return f"剩 {text}" if text[:1].isdigit() else f"剩{text}"
 
 
+@lru_cache(maxsize=2048)
+def _kw_pattern(keyword: str):
+    """词库固定：预编译 ASCII 关键词边界正则（原先每次命中都现拼 pattern 字符串）。"""
+    kw = keyword.lower()
+    if kw.isascii():
+        core = re.escape(kw[:-1] if kw.endswith("*") else kw)
+        tail = "" if kw.endswith("*") else r"(?![a-z0-9])"
+        return kw, re.compile(rf"(?<![a-z0-9]){core}{tail}")
+    return kw, None
+
+
 def _keyword_hit(title: str, keyword: str) -> bool:
     """ASCII 词按单词边界，中文按子串。与政策维度词库同一原则，避免 FedEx 误伤。"""
     if not title or not keyword:
         return False
     low = title.lower()
-    kw = keyword.lower()
-    if kw.isascii():
-        core = re.escape(kw[:-1] if kw.endswith("*") else kw)
-        tail = "" if kw.endswith("*") else r"(?![a-z0-9])"
-        return re.search(rf"(?<![a-z0-9]){core}{tail}", low) is not None
+    kw, rx = _kw_pattern(keyword)
+    if rx is not None:
+        return rx.search(low) is not None
     return kw in low
 
 
@@ -1034,6 +1044,12 @@ def _contrib(release: dict, market: str) -> float:
     return cell["dir"] * cell["weight"] * kind * mag
 
 
+@lru_cache(maxsize=65536)
+def _keyword_hit_cached(title: str, keyword: str) -> bool:
+    """(标题, 关键词) 结果缓存：_mentions 对同一批 brief 标题 ×各发布关键词反复求值。"""
+    return _keyword_hit(title, keyword)
+
+
 def _mentions(brief: dict | None, release: dict, limit: int = 2) -> list[dict]:
     found, seen = [], set()
     keywords = release.get("keywords") or []
@@ -1042,7 +1058,7 @@ def _mentions(brief: dict | None, release: dict, limit: int = 2) -> list[dict]:
             title = str((item or {}).get("title") or "").strip()
             if not title or title in seen:
                 continue
-            if not any(_keyword_hit(title, kw) for kw in keywords):
+            if not any(_keyword_hit_cached(title, kw) for kw in keywords):
                 continue
             seen.add(title)
             found.append({"title": title, "source": str(name or "")})

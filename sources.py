@@ -1433,14 +1433,15 @@ _BEARISH_EN = ["plunge*", "slump*", "tumble*", "drop*", "fall*", "fell", "sink*"
 
 def _kw_hit(title: str, title_lower: str, keyword: str) -> bool:
     """主题 / 多空关键词命中：中文按子串（原文），ASCII 按单词边界（小写，末尾 * 允许后缀）。"""
-    if keyword.isascii():
-        return _policy_hit(title_lower, keyword)
+    _kw, is_ascii, _rx = _kw_form(keyword)
+    if is_ascii:
+        return _rx.search(title_lower) is not None
     return keyword in title
 
 
-def _direction(title: str, title_lower: str | None = None) -> int:
-    """单条标题多空方向：多方词命中数 vs 空方词命中数 → 1 / -1 / 0（中英文词库合并计票）。"""
-    title_lower = title.lower() if title_lower is None else title_lower
+@lru_cache(maxsize=8192)
+def _direction_cached(title: str, title_lower: str) -> int:
+    """_direction 的缓存本体（纯函数，按标题缓存方向判定）。"""
     up = sum(1 for word in _BULLISH if word in title)
     up += sum(1 for word in _BULLISH_EN if _policy_hit(title_lower, word))
     down = sum(1 for word in _BEARISH if word in title)
@@ -1450,6 +1451,19 @@ def _direction(title: str, title_lower: str | None = None) -> int:
     if down > up:
         return -1
     return 0
+
+
+def _direction(title: str, title_lower: str | None = None) -> int:
+    """单条标题多空方向：多方词命中数 vs 空方词命中数 → 1 / -1 / 0（中英文词库合并计票）。按标题缓存。"""
+    title_lower = title.lower() if title_lower is None else title_lower
+    return _direction_cached(title, title_lower)
+
+
+@lru_cache(maxsize=8192)
+def _theme_hits(title: str, title_lower: str) -> frozenset:
+    """单条标题命中的主题标签集合（与 analyze_brief 主题循环同口径，按标题缓存）。"""
+    return frozenset(tag for tag, keywords in _THEMES
+                     if any(_kw_hit(title, title_lower, keyword) for keyword in keywords))
 
 
 def analyze_brief(brief: dict, deep_policy: bool = False) -> dict:
@@ -1505,8 +1519,9 @@ def analyze_brief(brief: dict, deep_policy: bool = False) -> dict:
             elif direction < 0:
                 bear += 1
             # 主题：命中即累计，并记录出现在哪些数据源（跨源命中 = 更强信号）。
+            theme_hit = _theme_hits(title, title_lower)
             for tag, keywords in _THEMES:
-                if any(_kw_hit(title, title_lower, keyword) for keyword in keywords):
+                if tag in theme_hit:
                     theme_mentions[tag] += 1
                     theme_sources[tag].add(name)
                     if direction > 0:
@@ -1982,6 +1997,35 @@ def _heatmap_hint(tag: str, sentiment_label: str) -> str:
         return hints.get("bear") or f"{tag}偏空，规避相关资产"
     return hints.get("neutral") or f"{tag}分化，等待催化"
 
+_HEATMAP_RAWS: tuple | None = None   # (display, raws…) 词表，首次调用时按 _THEMES 构建
+
+
+def _heatmap_raws() -> tuple:
+    """display → 原始关键词元组（与 analyze_keyword_heatmap 的 keyword_meta 构建同序同口径）。"""
+    global _HEATMAP_RAWS
+    if _HEATMAP_RAWS is None:
+        table: dict = {}
+        for _tag, kws in _THEMES:
+            for kw in kws:
+                display = _heatmap_display(kw)
+                if display not in table:
+                    table[display] = []
+                if kw not in table[display]:
+                    table[display].append(kw)
+        _HEATMAP_RAWS = tuple((display, tuple(raws)) for display, raws in table.items())
+    return _HEATMAP_RAWS
+
+
+@lru_cache(maxsize=8192)
+def _heatmap_hits(title: str, title_lower: str) -> frozenset:
+    """单条标题命中的热力图关键词 display 集合（与逐 display any(_kw_hit) 同口径，按标题缓存）。"""
+    hits = set()
+    for display, raws in _heatmap_raws():
+        if any(_kw_hit(title, title_lower, raw) for raw in raws):
+            hits.add(display)
+    return frozenset(hits)
+
+
 def analyze_keyword_heatmap(brief: dict, top_n: int = 40) -> dict:
     """AI 情绪热力图：关键词级热度与情绪（面向股市投资）。
 
@@ -2040,8 +2084,9 @@ def analyze_keyword_heatmap(brief: dict, top_n: int = 40) -> dict:
             total_titles += 1
             title_lower = title.lower()
             direction = _direction(title, title_lower)
+            heat_hits = _heatmap_hits(title, title_lower)
             for display, meta in keyword_meta.items():
-                if any(_kw_hit(title, title_lower, raw) for raw in meta["raws"]):
+                if display in heat_hits:
                     entry = stats[display]
                     entry["mentions"] += 1
                     entry["sources"].add(name)
@@ -2393,11 +2438,20 @@ def _ascii_keyword_regex(kw: str):
     return re.compile(rf"(?<![a-z0-9]){core}{tail}")
 
 
-def _policy_findings(title_lower: str, keyword: str):
-    """逐个返回关键词在标题中的命中位置：ASCII 词按单词边界，中文按子串。"""
+@lru_cache(maxsize=None)
+def _kw_form(keyword: str):
+    """词库固定：预计算 (小写形式, 是否 ASCII, ASCII 词的边界正则)，命中判定不再逐次 lower/isascii。"""
     kw = keyword.lower()
     if kw.isascii():
-        for match in _ascii_keyword_regex(kw).finditer(title_lower):
+        return kw, True, _ascii_keyword_regex(kw)
+    return kw, False, None
+
+
+def _policy_findings(title_lower: str, keyword: str):
+    """逐个返回关键词在标题中的命中位置：ASCII 词按单词边界，中文按子串。"""
+    kw, is_ascii, rx = _kw_form(keyword)
+    if is_ascii:
+        for match in rx.finditer(title_lower):
             yield match.start()
         return
     start = 0
@@ -2410,14 +2464,23 @@ def _policy_findings(title_lower: str, keyword: str):
 
 
 def _policy_hit(title_lower: str, keyword: str) -> bool:
-    """关键词命中判定。"""
-    return next(_policy_findings(title_lower, keyword), None) is not None
+    """关键词命中判定（与 _policy_findings 首命中同口径；布尔快路径不建生成器）。"""
+    kw, is_ascii, rx = _kw_form(keyword)
+    if is_ascii:
+        return rx.search(title_lower) is not None
+    return kw in title_lower
+
+
+@lru_cache(maxsize=8192)
+def _policy_tags_cached(title_lower: str) -> tuple:
+    """_policy_tags 的缓存本体（纯函数，按标题缓存命中标签元组）。"""
+    return tuple(tag for tag, keywords in _POLICY_BUCKETS
+                 if any(_policy_hit(title_lower, keyword) for keyword in keywords))
 
 
 def _policy_tags(title_lower: str) -> list:
-    """返回标题命中的政策维度标签（保持 _POLICY_BUCKETS 顺序）。"""
-    return [tag for tag, keywords in _POLICY_BUCKETS
-            if any(_policy_hit(title_lower, keyword) for keyword in keywords)]
+    """返回标题命中的政策维度标签（保持 _POLICY_BUCKETS 顺序；结果按标题缓存）。"""
+    return list(_policy_tags_cached(title_lower))
 
 
 def _policy_negated(title_lower: str, at: int) -> bool:
@@ -2429,8 +2492,9 @@ def _policy_negated(title_lower: str, at: int) -> bool:
     return any(neg in far for neg in _POLICY_NEG_FAR)
 
 
+@lru_cache(maxsize=8192)
 def _policy_stance_votes(title_lower: str) -> tuple:
-    """统计单条标题的鹰派 / 鸽派票数：命中否定词的票翻转记到对面（如「不再那么鸽派」）。"""
+    """统计单条标题的鹰派 / 鸽派票数：命中否定词的票翻转记到对面（如「不再那么鸽派」）。按标题缓存。"""
     hawk = dove = 0
     for lexicon, side in ((_HAWKISH, "hawk"), (_DOVISH, "dove")):
         for word in lexicon:
@@ -3136,8 +3200,9 @@ def _is_official_voice(source: str, title: str) -> bool:
     return any(marker in (title or "") for marker in _OFFICIAL_VOICE_MARKERS)
 
 
+@lru_cache(maxsize=8192)
 def _policy_sentiment_score(title: str) -> int:
-    """单条政策舆情的极性打分：正向词 - 负向词命中数（放大词把绝对值 ×2）。"""
+    """单条政策舆情的极性打分：正向词 - 负向词命中数（放大词把绝对值 ×2）。按标题缓存。"""
     title_lower = _policy_norm(title)
     pos = sum(1 for word in _POLICY_SENT_POS if _kw_hit(title, title_lower, word))
     neg = sum(1 for word in _POLICY_SENT_NEG if _kw_hit(title, title_lower, word))
