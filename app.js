@@ -837,10 +837,12 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       }
       const rows=data.results||[];
       state.textContent=rows.length
-        ? `找到 ${rows.length} 条结果${data.cached?'（命中 5 分钟缓存，不重复计费）':''}`
+        ? `找到 ${rows.length} 条结果${data.cached?'（命中 5 分钟缓存，不重复计费）':''}${data.diversity_note?'｜'+esc(data.diversity_note):''}`
         : '没有匹配结果（空结果不计费）。';
       list.innerHTML=rows.map(item=>{
         const meta=[
+          item.layer?esc(item.layer):'',
+          item.cluster_size>1?`同事件 ${item.cluster_size} 源`:'',
           item.site_name?esc(item.site_name):'',
           item.date?esc(String(item.date).slice(0,10)):'',
           (item.rerank_score!=null)?`相关度 ${Number(item.rerank_score).toFixed(1)}/3`:'',

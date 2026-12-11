@@ -627,7 +627,22 @@ def _wisdom(items: list, modules: dict) -> dict:
     }
 
 
-def analyze(signals: dict | None = None, as_of=None) -> dict:
+# 源分层（研报栏目改进，GPT-Researcher source validation 思路）：
+# 1 = 官方数据源（GitHub 官方域），2 = 社区 / 榜单，3 = 聚合媒体。
+SOURCE_TIERS = {"github.com": 1, "v2ex.com": 2, "indiehackers.com": 2,
+                "producthunt.com": 2, "trustmrr.com": 2}
+
+
+def _source_tier(item: dict) -> int:
+    from urllib.parse import urlparse
+    host = (urlparse(str((item or {}).get("url") or "")).hostname or "").lower().lstrip("www.")
+    for domain, tier in SOURCE_TIERS.items():
+        if host == domain or host.endswith("." + domain):
+            return tier
+    return 3
+
+
+def analyze(signals: dict | None = None, as_of=None, history: list | None = None) -> dict:
     """把采集结果整理成 7 个模块 + 心法。没有素材的模块如实留空。"""
     as_of_text = _as_of(as_of)
     data = signals if signals is not None else collect_signals()
@@ -651,6 +666,47 @@ def analyze(signals: dict | None = None, as_of=None) -> dict:
     }
     wisdom = _wisdom(items, modules)
     filled = sum(1 for key in modules if modules[key])
+    # ── 改进（研报栏目方案）：源分层计数 + 跨源同项目聚类 + 与昨日的续报趋势 ──
+    tiers = {1: 0, 2: 0, 3: 0}
+    for it in items:
+        tiers[_source_tier(it)] += 1
+    from difflib import SequenceMatcher
+    slots: list = []
+    for it in items:
+        name_key = re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "",
+                          str(it.get("title") or "").lower())[:40]
+        if not name_key:
+            continue
+        slot = None
+        for candidate in slots:
+            other = candidate["key"]
+            near = (name_key == other
+                    or (min(len(name_key), len(other)) >= 6
+                        and (name_key in other or other in name_key))
+                    or SequenceMatcher(None, name_key, other).ratio() >= 0.72)
+            if near:
+                slot = candidate
+                break
+        if slot is None:
+            slot = {"key": name_key, "name": str(it.get("title") or "")[:40],
+                    "sources": []}
+            slots.append(slot)
+        source_name = str(it.get("source") or "")
+        if source_name and source_name not in slot["sources"]:
+            slot["sources"].append(source_name)
+    clusters = sorted(
+        ({"name": s["name"], "sources": s["sources"], "count": len(s["sources"])}
+         for s in slots if len(s["sources"]) >= 2),
+        key=lambda c: -c["count"])[:5]
+    trend = None
+    if history:
+        hist_keys = {str(h) for h in history}
+        current = {str(it.get("title") or "") for it in items if it.get("title")}
+        overlap = len(current & hist_keys)
+        if current:
+            trend = {"overlap": overlap, "total": len(current),
+                     "label": (f"续报 {overlap}/{len(current)} 条昨日已见"
+                               if overlap else "今日全新时代信号")}
     return {
         "column": COLUMN_TITLE,
         "as_of": as_of_text,
@@ -667,12 +723,52 @@ def analyze(signals: dict | None = None, as_of=None) -> dict:
         },
         "modules": modules,
         "module_status": status,
+        "tiers": tiers,
+        "clusters": clusters,
+        "trend": trend,
         "wisdom": wisdom,
         "sources": data.get("sources") or [],
         "headline": _headline(items, modules, wisdom),
         "disclaimer": DISCLAIMER,
         "prompt": AI_PROMPT,
     }
+
+
+def _history_path():
+    from pathlib import Path
+    env = (os.environ.get("RADAR_HISTORY_PATH") or "").strip()
+    return Path(env) if env else Path(__file__).with_name("radar_history.json")
+
+
+def load_history(path=None) -> list:
+    """读昨日雷达标题（供续报趋势）；缺文件 = 空列表。"""
+    try:
+        from pathlib import Path
+        target = Path(path) if path else _history_path()
+        data = json.loads(target.read_text(encoding="utf-8"))
+        titles = data.get("titles")
+        return [str(t) for t in titles] if isinstance(titles, list) else []
+    except Exception:
+        return []
+
+
+def write_history(report: dict, path=None) -> bool:
+    """落盘当日雷达标题（推送后调用一次；页面 /api 只读）。"""
+    try:
+        from pathlib import Path
+        target = Path(path) if path else _history_path()
+        titles = [str(it.get("title") or "")
+                  for value in ((report or {}).get("modules") or {}).values()
+                  if isinstance(value, list) for it in value
+                  if isinstance(it, dict) and it.get("title")]
+        payload = {"date": _as_of(None), "titles": titles}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(target)
+        return True
+    except Exception:
+        return False
 
 
 def _as_of(value) -> str:
@@ -760,6 +856,24 @@ def page_section_html(report: dict) -> str:
             f'<div class="radar-module"><h3><span class="radar-no">{module["no"]}</span>'
             f'{_esc(module["label"])}</h3><ul class="radar-items">{items_html}</ul></div>'
         )
+    # 源分层 / 跨源同项目 / 续报趋势一行（研报栏目改进）。
+    tier_bits = []
+    tiers = report.get("tiers") or {}
+    n1 = tiers.get(1, tiers.get("1", 0))
+    n2 = tiers.get(2, tiers.get("2", 0))
+    n3 = tiers.get(3, tiers.get("3", 0))
+    if n1 or n2 or n3:
+        tier_bits.append(f"源分层 官方 {n1} · 社区 {n2} · 聚合 {n3}")
+    clusters = report.get("clusters") or []
+    if clusters:
+        top_c = clusters[0]
+        tier_bits.append(f"跨源同项目 {len(clusters)} 组，最热「{top_c.get('name')}」"
+                         f"{top_c.get('count')} 源")
+    trend = report.get("trend") or {}
+    if trend.get("label"):
+        tier_bits.append(str(trend["label"]))
+    extra_html = (f'<p class="quant-summary" style="font-size:12px;margin:6px 0;">'
+                  f'{_esc("　".join(tier_bits))}</p>') if tier_bits else ""
     wisdom = report.get("wisdom") or {}
     wisdom_html = ""
     if wisdom.get("status") == "live":
@@ -776,6 +890,7 @@ def page_section_html(report: dict) -> str:
         '<article class="insight-card">'
         f'<p class="quant-summary" id="radarSummary"><mark>{_esc(report.get("as_of"))}</mark>'
         f'{_esc(report.get("headline"))}</p>'
+        f'{extra_html}'
         f'<div class="radar-modules" id="radarModules">{"".join(rows)}</div>'
         f'{wisdom_html}'
         f'<div class="insight-foot" data-meta="1"><span>'

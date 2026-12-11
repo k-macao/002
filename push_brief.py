@@ -53,7 +53,9 @@ from urllib.request import Request, urlopen
 
 import hallmark_deai
 import humanizer_zh
+import indie_radar
 import sensitive
+import signal_scorecard
 import sources
 
 API_URL = os.environ.get("PUSHPLUS_API_URL", "https://www.pushplus.plus/send")
@@ -90,11 +92,22 @@ def collect_brief():
         return {}
 
 
-def build_content(now, review=None, brief=None):
-    """渲染 HTML 简报。``brief`` 缺省时现场抓取；推送路径先过敏感词过滤再传入。"""
+def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
+                  review_line=None, quant=None, indicator=None, radar=None,
+                  max_length=None):
+    """渲染 HTML 简报。``brief`` 缺省时现场抓取；推送路径先过敏感词过滤再传入。
+
+    ``review_line`` 为记分系统生成的「昨日复盘」行；``quant`` / ``indicator`` /
+    ``radar`` 由 main 预先算好传入（同一进程只算一次），``max_length`` 用于
+    ``PUSH_TIER=summary`` 摘要版口径。
+    """
     if brief is None:
         brief = collect_brief()
-    return sources.build_html(brief, now=now, review=review)
+    return sources.build_html(brief, now=now, review=review,
+                              hk_review=hk_review, us_review=us_review,
+                              review_line=review_line, quant=quant,
+                              indicator=indicator, radar=radar,
+                              max_length=max_length)
 
 
 def _skip_market_check() -> bool:
@@ -165,7 +178,79 @@ def main():
         if filtered["dropped_count"]:
             print(f"敏感词检测：{filtered['reason']}", flush=True)
 
-    content = build_content(datetime.now(), review=sources.analyze_ashare(market), brief=brief)
+    # ── 判断信号记分系统：先用今日大盘涨跌结算到期判断，生成「昨日复盘」行 ──
+    market_date = str(freshness.get("market_date") or datetime.now().strftime("%Y-%m-%d"))
+    review_line = ""
+    try:
+        idx_pct = {}
+        indices = market.get("indices") or []
+        if indices:
+            try:
+                idx_pct["ashare"] = float(indices[0].get("pct") or 0)
+            except (TypeError, ValueError):
+                pass
+        signal_scorecard.resolve(idx_pct, as_of=market_date)
+        review_line = signal_scorecard.review_line(as_of=market_date)
+    except Exception as error:
+        print(f"记分卡结算跳过：{error}", flush=True)
+
+    # 摘要版 / 完整版：PUSH_TIER=summary 走 12,000 字精选口径（TradingAgents
+    # research-depth 分级思路——浅档省字符，深档全量）。
+    tier_max = None
+    tier_name = os.environ.get("PUSH_TIER", "").strip().lower()
+    if tier_name in ("summary", "brief"):
+        tier_max = 12000
+        print("诊断：PUSH_TIER=summary，按摘要版 12,000 字符口径生成（删除该变量恢复完整版）",
+              flush=True)
+
+    review = sources.analyze_ashare(market)
+    try:
+        hk_review = sources.analyze_hk()
+    except Exception:
+        hk_review = None
+    try:
+        us_review = sources.analyze_us()
+    except Exception:
+        us_review = None
+    try:
+        quant = sources._quant_report(brief, review)
+    except Exception:
+        quant = None
+    try:
+        import indicator_lab
+        indicator_report = indicator_lab.analyze()
+    except Exception:
+        indicator_report = None
+    try:
+        radar_report = (sources.analyze_indie_radar(history=indie_radar.load_history())
+                        if sources.INDIE_RADAR_ENABLED else None)
+    except Exception:
+        radar_report = None
+
+    content = build_content(datetime.now(), review=review, brief=brief,
+                            hk_review=hk_review, us_review=us_review,
+                            review_line=review_line, quant=quant,
+                            indicator=indicator_report, radar=radar_report,
+                            max_length=tier_max)
+
+    # ── 登记今日判断 + 落盘开篇历史 / 雷达轨迹（页面与明日推送只读）──
+    try:
+        entries = sources.scorecard_entries(
+            brief, review=review, hk_review=hk_review, us_review=us_review,
+            quant=quant, indicator=indicator_report)
+        added = signal_scorecard.record(entries, as_of=market_date)
+        print(f"记分卡：登记 {added} 项新判断（候选 {len(entries)} 条）", flush=True)
+    except Exception as error:
+        print(f"记分卡登记跳过：{error}", flush=True)
+    try:
+        sources.write_brief_history(sources.analyze_brief(brief))
+    except Exception as error:
+        print(f"开篇历史落盘跳过：{error}", flush=True)
+    try:
+        if radar_report:
+            indie_radar.write_history(radar_report)
+    except Exception as error:
+        print(f"雷达历史落盘跳过：{error}", flush=True)
 
     # ── 推送前闸门（新增）：去 AI 味体检 + 改写。规则取自 Nutlope/hallmark（MIT）。
     # 只改装饰层（眉标 / 装饰符号 / 中点元信息 / 追踪字距 / 单斜体词），

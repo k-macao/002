@@ -691,6 +691,7 @@ def analyze(force: bool = False) -> dict:
         fetched = list(pool.map(fetch, LAB_INDICES))
 
     computed = []
+    raw_bars = {}
     errors = []
     for (code, name, _short), result in fetched:
         if not result.get("ok"):
@@ -705,6 +706,7 @@ def analyze(force: bool = False) -> dict:
             errors.append(f"{name} 有效K线 {len(bars)} 根")
             continue
         computed.append(_compute_index(code, name, bars))
+        raw_bars[code] = bars
     if not computed:
         return {"ok": False, "source": SOURCE,
                 "error": "；".join(errors) or "no data"}
@@ -718,6 +720,48 @@ def analyze(force: bool = False) -> dict:
                      "approx": approx or any("近似" in s.get("result", "")
                                              for s in by_code.values()),
                      "by_code": by_code, "interp": interp})
+    # 历史绩效（研报栏目改进，qlib 因子评测思路）：近 40 个交易日逐日重放信号、
+    # 对次日收益结算胜率——确定性回测，不引入外部数据；总样本 <5 不给胜率。
+    perf_window = 40
+    perf_hits = {}
+    for c in computed:
+        bars_all = raw_bars.get(c["code"]) or []
+        n = len(bars_all)
+        if n < 70:
+            continue
+        for i in range(max(1, n - perf_window), n - 1):
+            states = (_compute_index(c["code"], c["name"], bars_all[:i + 1])
+                      .get("states") or {})
+            ret = bars_all[i + 1]["close"] / bars_all[i]["close"] - 1
+            for row in rows:
+                sig = (states.get(row["key"]) or {}).get("signal")
+                direction = 1 if sig == "看多" else (-1 if sig == "看空" else 0)
+                if not direction:
+                    continue
+                slot = perf_hits.setdefault((c["code"], row["key"]), [0, 0])
+                if direction * ret > 0:
+                    slot[0] += 1
+                elif direction * ret < 0:
+                    slot[1] += 1
+    for row in rows:
+        perf_by_code = {}
+        for c in computed:
+            hits, misses = perf_hits.get((c["code"], row["key"]), (0, 0))
+            total = hits + misses
+            perf_by_code[c["code"]] = {
+                "n": total, "hits": hits, "misses": misses,
+                "rate": round(hits / total * 100) if total else None}
+        row["perf"] = perf_by_code
+        tot = sum(p["n"] for p in perf_by_code.values())
+        tot_hits = sum(p["hits"] for p in perf_by_code.values())
+        row["perf_summary"] = ({"n": tot, "hits": tot_hits,
+                                "rate": round(tot_hits / tot * 100)}
+                               if tot >= 5 else None)
+    leaderboard = sorted(
+        ({"key": r["key"], "title": r["title"], **(r["perf_summary"] or {})}
+         for r in rows if r.get("perf_summary")),
+        key=lambda x: x.get("rate") or 0, reverse=True)
+
     notes = [
         "近似口径：洛伦兹 = 方向指标投票；SMC = 日K摆动结构；POC = 60 日量能均摊；"
         "三十合一 = 单日快照（库规 3 根 K 线窗口的静态近似）；ADX 为标准算法，社区版数值更高",
@@ -731,6 +775,7 @@ def analyze(force: bool = False) -> dict:
         "indices": [{"code": c["code"], "name": c["name"], "as_of": c["as_of"],
                      "close": c["close"], "bars": c["bars"]} for c in computed],
         "rows": rows,
+        "leaderboard": leaderboard,
         "synthesis": _synthesis(computed),
         "notes": notes,
     }

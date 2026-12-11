@@ -56,6 +56,13 @@ class MarketGateTest(unittest.TestCase):
         sources.collect_all = _demo_brief
         self._tmp = tempfile.TemporaryDirectory()
         self.record_file = os.path.join(self._tmp.name, "pushplus_record.json")
+        # 记分系统 / 开篇历史 / 雷达轨迹的账本写进临时目录：不污染仓库与后续用例。
+        self._old_state_env = {
+            key: os.environ.get(key)
+            for key in ("SIGNAL_SCORECARD_PATH", "BRIEF_HISTORY_PATH", "RADAR_HISTORY_PATH")}
+        os.environ["SIGNAL_SCORECARD_PATH"] = os.path.join(self._tmp.name, "signal.json")
+        os.environ["BRIEF_HISTORY_PATH"] = os.path.join(self._tmp.name, "brief_history.json")
+        os.environ["RADAR_HISTORY_PATH"] = os.path.join(self._tmp.name, "radar_history.json")
         os.environ["PUSHPLUS_TOKEN"] = "fake-token-gate"
         os.environ.pop("SKIP_MARKET_CHECK", None)
         os.environ.pop("MARKET_FRESHNESS_FORCE", None)
@@ -69,6 +76,11 @@ class MarketGateTest(unittest.TestCase):
         sources.build_html = self._orig_build_html
         push_brief.API_URL = self._orig_api_url
         push_brief.TOPIC = self._orig_topic
+        for key, value in self._old_state_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         self._tmp.cleanup()
         for key in ("PUSHPLUS_TOKEN", "PUSHPLUS_API_URL", "PUSHPLUS_TOPIC",
                     "SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",

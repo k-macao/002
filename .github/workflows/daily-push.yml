@@ -22,6 +22,20 @@ jobs:
         with:
           python-version: "3.11"
 
+      # 判断信号记分系统 / 开篇历史 / 雷达轨迹：跨运行累计（见 docs/signal_scorecard.md）。
+      # 三个账本是 gitignored 的运行时状态，checkout 每次都是空的——用 cache 前缀键
+      # 恢复上一次运行的账本，运行结束由 actions/cache 自动存回新状态。
+      - name: 恢复记分账本（跨日累计）
+        uses: actions/cache@v4
+        with:
+          path: |
+            signal_scorecard_state.json
+            brief_history.json
+            radar_history.json
+          key: column-state-${{ github.run_id }}
+          restore-keys: |
+            column-state-
+
       - name: 执行推送
         env:
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}

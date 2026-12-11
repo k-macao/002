@@ -309,7 +309,7 @@ class Handler(SimpleHTTPRequestHandler):
             else:
                 try:
                     import indie_radar
-                    report = indie_radar.analyze()
+                    report = indie_radar.analyze(history=indie_radar.load_history())
                 except Exception as error:
                     return self.send_json(HTTPStatus.OK, {"error": str(error)})
                 _RADAR_CACHE.update({"at": now, "payload": report})
@@ -404,9 +404,16 @@ class Handler(SimpleHTTPRequestHandler):
                 items, cache_hit = cached_web_search(q, deepseek_search.clamp_count(count), need_content)
             except deepseek_search.DeepSeekSearchError as error:
                 return _deepseek_error_response(self, error)
+            # 改进（研报栏目方案）：跨源同事件聚类去重 + 官方/社区/媒体分层 + 多样性提示。
+            items = sources.cluster_news_items(items)
+            for item in items:
+                if isinstance(item, dict):
+                    item["layer"] = sources.news_layer(item.get("url") or "",
+                                                       item.get("site_name") or "")
             return self.send_json(HTTPStatus.OK, {
                 "query": q, "count": len(items), "cached": cache_hit,
                 "provider": "deepseek-search", "results": items,
+                "diversity_note": sources.news_diversity_note(items),
             })
         if path == "/api/fetch":
             # DeepSeek Fetch：抓单页 Markdown 正文（?url=...）。
@@ -462,9 +469,16 @@ class Handler(SimpleHTTPRequestHandler):
                     bool(body.get("need_content", False)))
             except deepseek_search.DeepSeekSearchError as error:
                 return _deepseek_error_response(self, error)
+            # 改进（研报栏目方案）：跨源同事件聚类去重 + 官方/社区/媒体分层 + 多样性提示。
+            items = sources.cluster_news_items(items)
+            for item in items:
+                if isinstance(item, dict):
+                    item["layer"] = sources.news_layer(item.get("url") or "",
+                                                       item.get("site_name") or "")
             return self.send_json(HTTPStatus.OK, {
                 "query": q, "count": len(items), "cached": cache_hit,
                 "provider": "deepseek-search", "results": items,
+                "diversity_note": sources.news_diversity_note(items),
             })
         if path == "/api/fetch":
             # DeepSeek Fetch（POST 版）：{"url": "https://..."} → 单页 Markdown 正文。

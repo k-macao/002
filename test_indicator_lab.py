@@ -335,5 +335,32 @@ class KlinesContractTest(FakeHithinkMixin, unittest.TestCase):
             self.assertIsNotNone(bar.get(field), field)
 
 
+class PerfShapeTest(FakeHithinkMixin, unittest.TestCase):
+    """历史绩效回测（qlib 因子评测思路）：逐日重放信号对次日收益结算胜率。"""
+
+    def test_perf_and_leaderboard_shape(self):
+        report = il.analyze(force=True)
+        self.assertTrue(report["ok"], report.get("error"))
+        self.assertIn("leaderboard", report)
+        self.assertIsInstance(report["leaderboard"], list)
+        for row in report["rows"]:
+            self.assertIn("perf", row)
+            self.assertIn("perf_summary", row)
+            for state in row["perf"].values():
+                for key in ("n", "hits", "misses", "rate"):
+                    self.assertIn(key, state)
+                self.assertEqual(state["hits"] + state["misses"], state["n"])
+            summary = row["perf_summary"]
+            if summary is not None:
+                self.assertGreaterEqual(summary["n"], 5)  # 样本不足不给胜率
+                self.assertEqual(summary["rate"],
+                                 round(summary["hits"] / summary["n"] * 100))
+        # 合成 760 根 K 线必须产生真实回放样本
+        self.assertTrue(report["leaderboard"], report["leaderboard"])
+        top = report["leaderboard"][0]
+        for key in ("key", "title", "n", "hits", "rate"):
+            self.assertIn(key, top)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
