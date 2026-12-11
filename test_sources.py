@@ -2834,5 +2834,214 @@ class IndicatorLabPushTest(FakeHithinkMixin, _NewsCardOn, unittest.TestCase):
         self.assertIn("作者：章鱼 ai", out)
 
 
+class ScorecardSystemTests(unittest.TestCase):
+    """判断信号记分系统（signal_scorecard）：登记 → 结算 → 记分卡 → 复盘行。
+
+    借鉴 TradingAgents / ai-hedge-fund 的「信号 {sig, conf} → 回测记分」闭环。
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old = os.environ.get("SIGNAL_SCORECARD_PATH")
+        os.environ["SIGNAL_SCORECARD_PATH"] = os.path.join(self._tmp.name, "score.json")
+
+    def tearDown(self):
+        if self._old is None:
+            os.environ.pop("SIGNAL_SCORECARD_PATH", None)
+        else:
+            os.environ["SIGNAL_SCORECARD_PATH"] = self._old
+        self._tmp.cleanup()
+
+    def test_record_resolve_roundtrip_and_idempotent(self):
+        import signal_scorecard
+        entry = {"section": "AI 看盘", "key": "A股", "label": "A股看盘 偏多",
+                 "direction": 1, "market": "ashare", "horizon_days": 1,
+                 "confidence": "高"}
+        self.assertEqual(signal_scorecard.record([entry], as_of="2026-12-10"), 1)
+        self.assertEqual(signal_scorecard.record([entry], as_of="2026-12-10"), 0)  # 幂等
+        self.assertEqual(signal_scorecard.record(
+            [{"section": "AI 看盘", "key": "x", "direction": 0, "market": "ashare"}],
+            as_of="2026-12-10"), 0)  # 中性不登记
+        # 未到期不结算；到期后用当日指数涨跌结算
+        self.assertEqual(
+            signal_scorecard.resolve({"ashare": 1.2}, as_of="2026-12-10")["resolved"], 0)
+        stats = signal_scorecard.resolve({"ashare": 1.2}, as_of="2026-12-11")
+        self.assertEqual((stats["resolved"], stats["hit"]), (1, 1))
+        sc = signal_scorecard.scorecard()
+        self.assertEqual(sc["hits"], 1)
+        self.assertEqual(sc["hit_rate"], 100)
+        self.assertIn("命中 1", signal_scorecard.review_line(as_of="2026-12-11"))
+
+    def test_flat_excluded_and_missing_market_stays_pending(self):
+        import signal_scorecard
+        signal_scorecard.record([
+            {"section": "AI 看盘", "key": "港股", "direction": -1,
+             "market": "hk", "horizon_days": 1},
+            {"section": "AI 看盘", "key": "美股", "direction": 1,
+             "market": "us", "horizon_days": 1},
+        ], as_of="2026-12-10")
+        # 缺市场数据 → 保持 pending（下次再结算）
+        self.assertEqual(
+            signal_scorecard.resolve({"ashare": 0.0}, as_of="2026-12-11")["resolved"], 0)
+        # hk 波动 < 平盘阈值 → 平盘；us 反向 → 未命中
+        stats = signal_scorecard.resolve({"hk": 0.01, "us": -2.0}, as_of="2026-12-11")
+        self.assertEqual((stats["resolved"], stats["flat"], stats["miss"]), (2, 1, 1))
+        sc = signal_scorecard.scorecard()
+        self.assertEqual(sc["hits"] + sc["misses"], 1)  # 平盘不进命中率分母
+        self.assertEqual(sc["hit_rate"], 0)
+
+    def test_scorecard_entries_shape_from_demo_brief(self):
+        brief = {name: sources._demo_items(name)[:3] for name in sources.SOURCES}
+        review = sources.analyze_ashare(market=sources._ASHARE_SNAPSHOT)
+        entries = sources.scorecard_entries(brief, review=review)
+        self.assertTrue(entries)
+        for entry in entries:
+            for field in ("section", "key", "label", "direction", "market",
+                          "horizon_days", "confidence", "proxy"):
+                self.assertIn(field, entry)
+            self.assertIn(entry["direction"], (1, -1))
+        sections = {entry["section"] for entry in entries}
+        self.assertIn("AI 看盘", sections)
+        for entry in entries:
+            if entry["section"] in ("AI 板块机会", "大 V 分析"):
+                self.assertTrue(entry["proxy"], entry)  # 宽基代理必须显式标注
+
+
+class BriefEnhancementTests(unittest.TestCase):
+    """开篇增强：大纲先行 / 置信度 / 昨日差异 / 证伪信号（STORM + FinRobot）。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old = os.environ.get("BRIEF_HISTORY_PATH")
+        os.environ["BRIEF_HISTORY_PATH"] = os.path.join(self._tmp.name, "history.json")
+
+    def tearDown(self):
+        if self._old is None:
+            os.environ.pop("BRIEF_HISTORY_PATH", None)
+        else:
+            os.environ["BRIEF_HISTORY_PATH"] = self._old
+        self._tmp.cleanup()
+
+    def _brief(self):
+        return {name: sources._demo_items(name)[:3] for name in sources.SOURCES}
+
+    def test_outline_confidence_falsifiers(self):
+        ana = sources.analyze_brief(self._brief())
+        labels = [entry["label"] for entry in ana["outline"]]
+        self.assertEqual(labels, ["情绪", "板块", "政策", "大V", "热力"])
+        for entry in ana["outline"]:
+            self.assertTrue(entry["line"])
+        self.assertIn(ana["confidence"], ("高", "中", "低"))
+        self.assertTrue(ana["falsifiers"]["text"].startswith("证伪"))
+        self.assertIsNone(ana["changes"])  # 无历史 → 不猜
+
+    def test_changes_appear_after_history_written(self):
+        ana = sources.analyze_brief(self._brief())
+        flipped = "偏空" if ana["bias"] != "偏空" else "偏多"
+        ok = sources.write_brief_history({"bias": flipped, "bull": 1, "bear": 99,
+                                          "sectors": ["旧板块"],
+                                          "top_themes": [("旧板块", 3, 9)]})
+        self.assertTrue(ok)
+        ana2 = sources.analyze_brief(self._brief())
+        self.assertIsNotNone(ana2["changes"])
+        self.assertIn(flipped, ana2["changes"]["text"])
+
+    def test_sector_entry_expires_and_track_shape(self):
+        ana = sources.analyze_brief(self._brief())
+        self.assertTrue(ana["opportunity_sectors"] or ana["pressure_sectors"])
+        for entry in ana["opportunity_sectors"] + ana["pressure_sectors"]:
+            self.assertRegex(entry["expires"], r"^\d{4}-\d{2}-\d{2}$")
+            track = entry["track"]
+            self.assertTrue(track is None or
+                            all(key in track for key in ("n", "hits", "rate")))
+            self.assertIn(entry["trend"], (None, "↑", "→", "↓"))
+
+
+class EvidenceDebateClusterTests(unittest.TestCase):
+    """证据角标 / 多空辩论 / 聚类去重 / 分层与多样性（FinRobot + GPT-Researcher）。"""
+
+    def test_evidence_badge_link_and_plain(self):
+        linked = sources.evidence_badge("https://example.com/a", "路透")
+        self.assertIn('href="https://example.com/a"', linked)
+        self.assertIn("[路透]", linked)
+        plain = sources.evidence_badge("", "路透")
+        self.assertEqual(plain, "[路透]")
+        self.assertNotIn("href", plain)
+
+    def test_compose_debate_keeps_bounds_and_judge(self):
+        debate = sources.compose_debate(["多1", "多2", "多3", "多4"], ["空1"], "裁决：中性")
+        self.assertEqual(len(debate["bull"]), 3)
+        self.assertEqual(debate["bear"], ["空1"])
+        self.assertEqual(debate["judge"], "裁决：中性")
+
+    def test_policy_has_debate_counter_and_boundary_shape(self):
+        brief = {name: sources._demo_items(name)[:3] for name in sources.SOURCES}
+        policy = sources.analyze_policy(brief)
+        self.assertTrue(policy["debate"]["judge"])
+        self.assertIsInstance(policy["counter"], list)
+        for counter in policy["counter"]:
+            self.assertTrue(counter["text"].startswith("反方"))
+        self.assertIsInstance(policy["boundary"], list)
+        for boundary in policy["boundary"]:
+            self.assertIn("near", boundary)
+
+    def test_cluster_news_items_merges_similar_titles(self):
+        items = [
+            {"title": "美联储如期降息25个基点", "source": "A", "url": "https://a/1"},
+            {"title": "美联储如期降息 25 个基点", "source": "B", "url": "https://b/1"},
+            {"title": "黄金期货创三个月新高", "source": "A", "url": "https://a/2"},
+        ]
+        clustered = sources.cluster_news_items(items)
+        self.assertEqual(len(clustered), 2)
+        self.assertEqual(clustered[0]["cluster_size"], 2)
+        self.assertEqual(len(clustered[0]["cluster_sources"]), 2)
+
+    def test_news_layer_and_diversity_note(self):
+        self.assertEqual(sources.news_layer("https://www.xueqiu.com/123", ""), "社区")
+        self.assertEqual(sources.news_layer("https://random-blog.example.com/x", ""), "媒体")
+        same = [{"url": "https://site-a.com/1", "title": "t1"},
+                {"url": "https://site-a.com/2", "title": "t2"},
+                {"url": "https://site-a.com/3", "title": "t3"},
+                {"url": "https://site-a.com/4", "title": "t4"},
+                {"url": "https://site-b.com/5", "title": "t5"}]
+        note = sources.news_diversity_note(same)
+        self.assertIn("site-a.com", note)
+        self.assertEqual(sources.news_diversity_note(same[:2]), "")
+
+    def test_review_line_renders_in_brief_card(self):
+        brief = {name: sources._demo_items(name)[:2] for name in sources.SOURCES}
+        out = sources.build_html(
+            brief, review_line="复盘：昨日 3 项判断命中 2", radar={},
+            review=sources.analyze_ashare(market=sources._ASHARE_SNAPSHOT),
+            hk_review=sources.analyze_hk(market=sources._HK_SNAPSHOT),
+            us_review=sources.analyze_us(market=sources._US_SNAPSHOT))
+        self.assertIn("复盘：昨日 3 项判断命中 2", out)
+        self.assertIn("置信", out)
+        self.assertIn("证伪", out)
+
+
+class QualityMetricsTests(unittest.TestCase):
+    """输出质量指标回归（FinRpt 11 指标的本地子集）：数值密度 / 引用覆盖 / 独立源数。"""
+
+    def test_numeric_ratio_and_evidence_coverage(self):
+        brief = {name: sources._demo_items(name)[:3] for name in sources.SOURCES}
+        hm = sources.analyze_keyword_heatmap(brief)
+        self.assertGreaterEqual(hm["numeric_ratio"], 0.0)
+        self.assertLessEqual(hm["numeric_ratio"], 1.0)
+        for kw in hm["keywords"]:
+            numeric = kw.get("numeric")
+            self.assertTrue(numeric is None or 0.0 <= numeric <= 1.0)
+            for ev in kw.get("evidence") or []:
+                self.assertTrue(ev.get("source"))   # 引用覆盖：每条证据可溯源
+                self.assertIn("url", ev)            # URL 可为空，但字段必须在
+        ana = sources.analyze_brief(brief)
+        if ana["top_themes"]:
+            self.assertGreaterEqual(ana["top_themes"][0][1], 1)  # 独立源计数 ≥1
+        for entry in ana["opportunity_sectors"]:
+            self.assertGreaterEqual(entry["sources"], 1)
+            for ev in entry["evidence"]:
+                self.assertTrue(ev.get("source"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

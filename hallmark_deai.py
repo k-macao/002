@@ -598,6 +598,16 @@ def polish(html: str, css: str = "", surface: str = "push") -> dict:
         "gate": f["gate"], "name": f["name"], "count": f["count"], "tier": f["tier"],
         "reason": MANUAL_WHY.get(f["gate"], _MANUAL_DEFAULT),
     } for f in after["findings"] if not f["auto"]]
+    # 事实保护核验（FinRpt 数值保真思路）：改写前后可见文本的数字序列必须一致。
+    def _number_tokens(markup_text) -> list:
+        try:
+            return re.findall(r"\d+(?:\.\d+)?", _plain(markup_text or ""))
+        except Exception:
+            return []
+    nums_before = _number_tokens(html)
+    nums_after = _number_tokens(new_html)
+    from collections import Counter
+    nums_lost = list((Counter(nums_before) - Counter(nums_after)).elements())
     fixed_count = sum(f["count"] for f in fixes if f["gate"] != "fact-lock")
     return {
         "engine": ENGINE, "version": VERSION, "surface": surface,
@@ -608,6 +618,11 @@ def polish(html: str, css: str = "", surface: str = "push") -> dict:
         "score_before": before["score"], "score_after": after["score"],
         "score_delta": after["score"] - before["score"],
         "verdict_before": before["verdict"], "verdict_after": after["verdict"],
+        # 数字保真：丢失列表必须为空（事实保护的可回归断言）。
+        "numbers_before": len(nums_before),
+        "numbers_after": len(nums_after),
+        "numbers_lost": nums_lost,
+        "numbers_preserved": not nums_lost,
     }
 
 

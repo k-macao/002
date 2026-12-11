@@ -1466,6 +1466,298 @@ def _theme_hits(title: str, title_lower: str) -> frozenset:
                      if any(_kw_hit(title, title_lower, keyword) for keyword in keywords))
 
 
+# ═══════════════════════════════════════════════════════════════════
+# 研报栏目方案改进（2026-12-11）：借鉴 FinRobot / GPT-Researcher /
+# TradingAgents / ai-hedge-fund / STORM / FinRpt 的可迁移机制——
+# 证据角标（provenance）、多空辩论、聚类去重与来源分层、
+# 开篇大纲先行、判断信号记分卡接入。全部为确定性模板与本地账本。
+# ═══════════════════════════════════════════════════════════════════
+
+def market_verdict(block: dict) -> dict:
+    """看盘结论：方向 = 主指数涨跌（±0.05% 容差），强度 = |涨跌幅| 分档，
+    置信 = 六维度数据齐全度。页面与记分系统共用同一口径。"""
+    block = block if isinstance(block, dict) else {}
+    indices = block.get("indices") or [{}]
+    try:
+        pct = float(indices[0].get("pct") or 0)
+    except (TypeError, ValueError, IndexError, AttributeError):
+        pct = 0.0
+    direction = 1 if pct > 0.05 else (-1 if pct < -0.05 else 0)
+    strength = "强" if abs(pct) >= 1.5 else ("中" if abs(pct) >= 0.5 else "弱")
+    present = sum(1 for key in ("indices", "breadth", "turnover", "funds", "outlook")
+                  if block.get(key))
+    confidence = "高" if present >= 4 else ("中" if present >= 3 else "低")
+    return {"dir": direction, "label": {1: "偏多", -1: "偏空", 0: "中性"}[direction],
+            "strength": strength, "confidence": confidence, "pct": pct}
+
+
+def evidence_badge(url: str, label: str = "来源") -> str:
+    """证据角标（FinRobot numeric provenance / GPT-Researcher citations）：
+    有原文链接则输出可点击 ``[标签]``，无链接退化为纯文本角标，绝不编造 URL。"""
+    label = str(label or "来源").strip() or "来源"
+    if not url:
+        return f"[{_esc(label)}]"
+    return (f'<a href="{_esc(url)}" target="_blank" rel="noopener noreferrer" '
+            f'style="color:inherit;text-decoration:underline;">[{_esc(label)}]</a>')
+
+
+def compose_debate(bull: list, bear: list, judge: str) -> dict:
+    """多空辩论段（TradingAgents / FinRobot debate agents 的模板化落地）：
+    多空双方各取既有确定性证据，裁决句来自已算好的取向判断——不引入新推断。"""
+    return {
+        "bull": [str(x) for x in (bull or []) if str(x).strip()][:3],
+        "bear": [str(x) for x in (bear or []) if str(x).strip()][:3],
+        "judge": str(judge or "").strip(),
+    }
+
+
+def news_layer(url: str, source: str = "") -> str:
+    """快讯分层：官方 / 社区 / 媒体（GPT-Researcher source validation 思路）。"""
+    text = f"{url or ''} {source or ''}".lower()
+    try:
+        if url and policy_impact.is_official_url(url):
+            return "官方"
+    except Exception:
+        pass
+    community = ("xueqiu", "雪球", "v2ex", "indiehackers", "producthunt",
+                 "reddit", "weibo", "微博", "zhihu", "知乎", "juejin", "csdn")
+    if any(token in text for token in community):
+        return "社区"
+    return "媒体"
+
+
+def cluster_news_items(items: list, threshold: float = 0.62) -> list:
+    """跨源同事件聚类去重（difflib 相似度）：保留首条，补 ``cluster_size`` /
+    ``cluster_sources``，后续同事件条目并入不再重复出现。"""
+    from difflib import SequenceMatcher
+
+    def _norm(text: str) -> str:
+        return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", str(text or "").lower())
+
+    kept: list = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        title = _norm(item.get("title") or "")
+        merged = False
+        if title:
+            for seen in kept:
+                other = _norm(seen.get("title") or "")
+                if other and SequenceMatcher(None, title, other).ratio() >= threshold:
+                    seen["cluster_size"] = int(seen.get("cluster_size") or 1) + 1
+                    srcs = list(seen.get("cluster_sources") or [seen.get("source") or ""])
+                    extra = item.get("source") or ""
+                    if extra and extra not in srcs:
+                        srcs.append(extra)
+                    seen["cluster_sources"] = srcs
+                    merged = True
+                    break
+        if not merged:
+            item.setdefault("cluster_size", 1)
+            item.setdefault("cluster_sources", [item.get("source") or ""])
+            kept.append(item)
+    return kept
+
+
+def news_diversity_note(items: list) -> str:
+    """来源多样性提示：单一域名占比 ≥60% 且 ≥4 条时提醒交叉验证（防同站刷屏）。"""
+    from urllib.parse import urlparse
+    rows = [i for i in (items or []) if isinstance(i, dict) and i.get("url")]
+    if len(rows) < 4:
+        return ""
+    counts: dict = {}
+    for row in rows:
+        host = (urlparse(str(row["url"])).hostname or "").lower().lstrip("www.")
+        if host:
+            counts[host] = counts.get(host, 0) + 1
+    if not counts:
+        return ""
+    top, n = max(counts.items(), key=lambda kv: kv[1])
+    if n >= 4 and n / len(rows) >= 0.6:
+        return f"来源多样性提示：{n}/{len(rows)} 条来自 {top}，结论请交叉验证。"
+    return ""
+
+
+def _brief_history_path():
+    from pathlib import Path
+    env = (os.environ.get("BRIEF_HISTORY_PATH") or "").strip()
+    if env:
+        return Path(env)
+    return Path(__file__).with_name("brief_history.json")
+
+
+def _load_brief_history() -> dict:
+    """读上一次推送存下的开篇要点（供「与昨日差异」对比）；缺文件 = 空。"""
+    try:
+        data = json.loads(_brief_history_path().read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("bias"):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def write_brief_history(analysis: dict, path=None) -> bool:
+    """落盘当日开篇要点（推送后调用一次；页面只读不写）。"""
+    try:
+        from pathlib import Path
+        target = Path(path) if path else _brief_history_path()
+        payload = {
+            "date": datetime.now().strftime("%Y-%m-%d"),
+            "bias": str((analysis or {}).get("bias") or ""),
+            "bull": int((analysis or {}).get("bull") or 0),
+            "bear": int((analysis or {}).get("bear") or 0),
+            "sectors": list((analysis or {}).get("sectors") or []),
+            "themes": {tag: mentions for tag, _src, mentions
+                       in (analysis or {}).get("top_themes") or []},
+        }
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(target)
+        return True
+    except Exception:
+        return False
+
+
+def _scorecard_track(key: str, section: str = "AI 板块机会", min_rows: int = 3):
+    """板块信号的历史成绩（signal_scorecard 账本）；样本不足返回 None（诚实标注）。"""
+    try:
+        import signal_scorecard
+        recent = signal_scorecard.scorecard(section=section, recent=60).get("recent") or []
+    except Exception:
+        return None
+    rows = [r for r in recent if r.get("key") == key]
+    if len(rows) < min_rows:
+        return None
+    hits = sum(1 for r in rows if r.get("result") == "hit")
+    return {"n": len(rows), "hits": hits,
+            "rate": round(hits / len(rows) * 100)}
+
+
+def _scorecard_summary_line(recent: int = 10) -> str:
+    """记分卡一行摘要（量化决策入口卡展示用）；无已结算样本返回空串。"""
+    try:
+        import signal_scorecard
+        sc = signal_scorecard.scorecard(recent=recent)
+    except Exception:
+        return ""
+    done = sc.get("hits", 0) + sc.get("misses", 0) + sc.get("flats", 0)
+    if not done:
+        return ""
+    rate = sc.get("hit_rate")
+    rate_text = f"{rate}%" if rate is not None else "平盘不计"
+    return f"记分卡：近 {done} 项判断命中 {sc.get('hits', 0)}（{rate_text}）"
+
+
+def _quant_risk_gate(quant: dict) -> str:
+    """风险闸门：权益仓位与风险评级冲突时显式降档提示（确定性规则，来自既有字段）。"""
+    try:
+        position = ((quant.get("strategy") or {}).get("position")) or {}
+        equity = position.get("equity") if isinstance(position, dict) else position
+        equity = float(equity)
+    except (TypeError, ValueError):
+        return ""
+    high = sum(1 for r in quant.get("risks") or [] if str(r.get("level")) == "高")
+    if equity >= 70 and high >= 1:
+        return f"风险闸门：权益仓位 {equity:g}% 遇 {high} 项高风险，建议降档或对冲后再加仓。"
+    return ""
+
+
+def scorecard_entries(brief: dict, review: dict | None = None,
+                      hk_review: dict | None = None, us_review: dict | None = None,
+                      quant: dict | None = None, indicator: dict | None = None) -> list:
+    """把当日各栏目判断登记为可结算信号（方向 + 置信 + 到期 + 代理标注）。
+
+    仅推送路径调用（每日一次）；页面与测试只读账本、不写。中性判断（无方向）
+    不登记；板块 / 大 V / 量化 / 指标没有一一对应指数，用宽基代理并显式标注。
+    """
+    entries: list = []
+
+    def add(section, key, label, direction, market, horizon,
+            confidence="中", proxy=False):
+        if direction in (1, -1):
+            entries.append({"section": section, "key": key, "label": label,
+                            "direction": int(direction), "market": market,
+                            "horizon_days": horizon, "confidence": confidence,
+                            "proxy": proxy})
+
+    # ① AI 看盘（三市，主指数结算，非代理）
+    market_names = {"ashare": "A股", "hk": "港股", "us": "美股"}
+    for block, mk in ((review, "ashare"), (hk_review, "hk"), (us_review, "us")):
+        if isinstance(block, dict) and block:
+            v = market_verdict(block)
+            add("AI 看盘", market_names[mk], f"{market_names[mk]}看盘 {v['label']}",
+                v["dir"], mk, 1, v["confidence"])
+
+    try:
+        analysis = analyze_brief(brief)
+    except Exception:
+        analysis = {}
+
+    # ② AI 政策分析（三市指数分结算，非代理）
+    policy = analysis.get("policy") or {}
+    for m in ((policy.get("market_impact") or {}).get("markets") or []):
+        name = str(m.get("name") or "")
+        if not name:
+            continue
+        mk = ("hk" if "港" in name else "us" if "美" in name else "ashare")
+        try:
+            score = float(m.get("score") or 0)
+        except (TypeError, ValueError):
+            continue
+        direction = 1 if score >= 0.45 else (-1 if score <= -0.45 else 0)
+        add("AI 政策分析", name, f"政策 {name} {score:+.2f}",
+            direction, mk, 3, "高" if abs(score) >= 1.2 else "中")
+
+    # ③ AI 板块机会（宽基代理，proxy=True）
+    for entry in (analysis.get("opportunity_sectors") or [])[:2]:
+        add("AI 板块机会", entry.get("tag") or "", f"机会 {entry.get('tag')}",
+            1, "ashare", 3, "高" if (entry.get("net") or 0) >= 2 else "中", proxy=True)
+    for entry in (analysis.get("pressure_sectors") or [])[:1]:
+        add("AI 板块机会", entry.get("tag") or "", f"承压 {entry.get('tag')}",
+            -1, "ashare", 3, "高" if (entry.get("net") or 0) <= -2 else "中", proxy=True)
+
+    # ④ 大 V 分析：风险评分 → 权益方向（高风险=看空，低风险=看多）
+    bigv = analysis.get("big_v") or {}
+    try:
+        risk = float(bigv.get("risk_score") or 50)
+    except (TypeError, ValueError):
+        risk = 50.0
+    add("大 V 分析", "risk", f"风险评分 {risk:.0f}",
+        -1 if risk >= 60 else (1 if risk <= 40 else 0),
+        "ashare", 5, "中", proxy=True)
+
+    # ⑤ AI 量化日报：权益仓位中枢（>55% 看多 / <45% 看空）
+    if isinstance(quant, dict):
+        position = ((quant.get("strategy") or {}).get("position")) or {}
+        equity = position.get("equity") if isinstance(position, dict) else position
+        try:
+            equity = float(equity)
+        except (TypeError, ValueError):
+            equity = None
+        if equity is not None:
+            add("AI 量化日报", "equity", f"权益仓位 {equity:g}%",
+                1 if equity > 55 else (-1 if equity < 45 else 0),
+                "ashare", 3, "高" if abs(equity - 50) >= 15 else "中", proxy=True)
+
+    # ⑥ 指标实测：10 指标 × 4 指数投票（多空差 ≥6 才登记）
+    if isinstance(indicator, dict) and indicator.get("ok"):
+        votes = {"看多": 0, "看空": 0}
+        for row in indicator.get("rows") or []:
+            for state in (row.get("by_code") or {}).values():
+                signal_text = (state or {}).get("signal")
+                if signal_text in votes:
+                    votes[signal_text] += 1
+        gap = votes["看多"] - votes["看空"]
+        add("指标实测", "majority",
+            f"指标投票 {votes['看多']}多/{votes['看空']}空",
+            1 if gap >= 6 else (-1 if gap <= -6 else 0),
+            "ashare", 2, "中", proxy=True)
+
+    return entries
+
+
 def analyze_brief(brief: dict, deep_policy: bool = False) -> dict:
     """对采集结果做本地「AI 总结」：主题热度 + 多空博弈概率 + 板块风向 + 资金流向。
 
@@ -1573,6 +1865,9 @@ def analyze_brief(brief: dict, deep_policy: bool = False) -> dict:
     sectors_up = up_ranked[:3]
     sectors_down = down_ranked[:2]
 
+    # 上一次推送的开篇要点（供「与昨日差异」与提及趋势对比；缺文件 = 无历史）
+    prev_history = _load_brief_history()
+
     def _sector_entry(tag: str, want_dir: int, evidence_limit: int) -> dict:
         """板块机会明细：信号统计 + 支撑证据（按「方向相符优先」排序，同源同题去重）。"""
         evidence, seen = [], set()
@@ -1599,6 +1894,14 @@ def analyze_brief(brief: dict, deep_policy: bool = False) -> dict:
             # 每个 AI 板块结论统一附两个港交所现有 ETF 及其对应指数；不是个股荐股。
             "etf_pair": etf_pair,
             "etf_pair_text": _hk_etf_pair_text(etf_pair),
+            # 改进（研报栏目方案）：信号有效期 3 天、记分卡历史成绩（样本<3 标
+            # 「待积累」）、与上一次推送的提及趋势（↑ / → / ↓）。
+            "expires": (datetime.now().date() + timedelta(days=3)).isoformat(),
+            "track": _scorecard_track(tag),
+            "trend": (None if not (prev_history.get("themes") or {}).get(tag)
+                      else ("↑" if theme_mentions[tag] > prev_history["themes"][tag]
+                            else ("↓" if theme_mentions[tag] < prev_history["themes"][tag]
+                                  else "→"))),
         }
 
     opportunity_sectors = [_sector_entry(tag, 1, 3) for tag in up_ranked[:4]]
@@ -1617,8 +1920,53 @@ def analyze_brief(brief: dict, deep_policy: bool = False) -> dict:
     ]
     # 情绪热力图：关键词级线索（零外部依赖、可离线）
     heatmap = analyze_keyword_heatmap(brief)
+    policy = analyze_policy(brief, deep=deep_policy)
+    bigv = analyze_big_v(brief)
+
+    # ── 开篇增强（STORM 大纲先行 + FinRobot 置信度 / 证伪条件）──
+    # outline：各栏目一句话（先大纲后成文，开篇只做聚合，不重复栏目正文）。
+    outline = [
+        {"key": "sentiment", "label": "情绪",
+         "line": _compose_sentiment(bias, bull_pct, bear_pct)},
+        {"key": "sectors", "label": "板块",
+         "line": _compose_sectors(sectors_up, sectors_down)},
+        {"key": "policy", "label": "政策",
+         "line": _trunc(str(policy.get("headline") or ""), 60)},
+        {"key": "big_v", "label": "大V",
+         "line": _trunc(str(bigv.get("headline") or ""), 60)},
+        {"key": "heatmap", "label": "热力",
+         "line": _trunc(str(heatmap.get("headline") or ""), 60)},
+    ]
+    # 置信度：样本量 × 跨主题覆盖（确定性阈值，不引入模型判断）。
+    if bull + bear >= 30 and len(top_themes) >= 3:
+        confidence = "高"
+    elif bull + bear >= 12:
+        confidence = "中"
+    else:
+        confidence = "低"
+    # 与昨日差异：对比上一次推送留档（无历史则不展示，不猜）。
+    changes = None
+    prev_bias = str(prev_history.get("bias") or "")
+    if prev_bias:
+        bits = [f"情绪 {prev_bias}→{bias}" if prev_bias != bias else "情绪持平"]
+        prev_top = list(prev_history.get("sectors") or [])
+        if prev_top and prev_top != sectors:
+            bits.append(f"热点 {'、'.join(prev_top)}→{'、'.join(sectors) or '—'}")
+        changes = {"text": "；".join(bits), "bias_from": prev_bias, "bias_to": bias}
+    # 证伪信号：每种结论配一条可证伪条件（确定性模板，条件全部来自既有口径）。
+    if bias == "偏多":
+        falsifier_text = "证伪：热点板块转空信号≥3 条，或政策维度转鹰（净空维度≥2）。"
+    elif bias == "偏空":
+        falsifier_text = "证伪：净多信号快速回升（≥3 条新发文），或外围出现确定性利好。"
+    else:
+        falsifier_text = "证伪：多空信号差拉大到 ±15%，或政策维度出现单边强信号。"
+
     return {
         "headline": headline,
+        "outline": outline,
+        "confidence": confidence,
+        "changes": changes,
+        "falsifiers": {"text": falsifier_text},
         "bias": bias,
         "bull": bull_pct,
         "bear": bear_pct,
@@ -1633,10 +1981,10 @@ def analyze_brief(brief: dict, deep_policy: bool = False) -> dict:
         "points": points,
         "heatmap": heatmap,
         # 「大 V 分析」与全部分析栏目共用同一批标题；纯本地规则推理，不增加外部 API 开销。
-        "big_v": analyze_big_v(brief),
+        "big_v": bigv,
         # 深度层（知识库检索 / 推理链 / 模型）默认不在这里跑：analyze_brief 被 /api 与测试高频调用，
         # 推送与页面渲染走 analyze_policy(deep=True) 显式开启，避免重复计算。
-        "policy": analyze_policy(brief, deep=deep_policy),
+        "policy": policy,
         # 板块口径：[{key, label, items, sources}]，按 SECTIONS 顺序，只列有内容的板块。
         "sections": [
             {"key": key, "label": SECTION_LABELS.get(key, key),
@@ -1656,19 +2004,20 @@ def analyze_big_v(brief: dict, as_of=None) -> dict:
     return big_v_analysis.analyze_big_v(brief, as_of=as_of, section_lookup=section_of)
 
 
-def analyze_indie_radar(as_of=None, signals=None) -> dict:
+def analyze_indie_radar(as_of=None, signals=None, history: list | None = None) -> dict:
     """「AI 独立开发雷达」：方法来自 susumr/radar-dashboard 的信号雷达日报。
 
     实现在 :mod:`indie_radar`：抓 19 个独立开发 / 产品信号源，按固定 7 模块 + 心法出稿。
     这里只做「同一进程内复用」——推送要按多个容量档位反复渲染，不能让每档都重抓一遍。
     """
     global _INDIE_RADAR_CACHE
-    key = str(as_of or "") + "|" + ("inline" if signals is not None else "collect")
+    key = (str(as_of or "") + "|" + ("inline" if signals is not None else "collect")
+           + ("|hist" if history else ""))
     cached = _INDIE_RADAR_CACHE.get("payload")
     if cached and _INDIE_RADAR_CACHE.get("key") == key and time.time() - _INDIE_RADAR_CACHE.get("at", 0) < 900:
         return cached
     try:
-        report = indie_radar.analyze(signals=signals, as_of=as_of)
+        report = indie_radar.analyze(signals=signals, as_of=as_of, history=history)
     except Exception as error:      # 采集层整体异常也不能中断日报
         report = {"column": indie_radar.COLUMN_TITLE, "as_of": str(as_of or ""),
                   "modules": {}, "wisdom": {"status": "missing"}, "counts": {},
@@ -2102,11 +2451,25 @@ def analyze_keyword_heatmap(brief: dict, top_n: int = 40) -> dict:
                         "time": item.get("time") or item.get("date") or "当日",
                     })
 
+    # 2.5) 数值密度：证据线索中含具体数字的比例（FinRpt NumberRate 思路）
+    numeric_hit = numeric_total = 0
+    for entry in stats.values():
+        ev_list = entry["evidence"]
+        if not ev_list:
+            entry["numeric"] = None
+            continue
+        n_num = sum(1 for e in ev_list if re.search(r"\d", e.get("title") or ""))
+        entry["numeric"] = round(n_num / len(ev_list), 2)
+        numeric_hit += n_num
+        numeric_total += len(ev_list)
+    numeric_ratio = round(numeric_hit / numeric_total, 2) if numeric_total else 0.0
+
     # 3) 过滤零命中
     active = [v for v in stats.values() if v["mentions"] > 0]
     if not active:
         return {
             "keywords": [],
+            "numeric_ratio": 0.0,
             "total_hit": 0,
             "total_mentions": 0,
             "total_signals": 0,
@@ -2213,6 +2576,7 @@ def analyze_keyword_heatmap(brief: dict, top_n: int = 40) -> dict:
             "hint": hint,
             "reading": reading,
             "evidence": evidence,
+            "numeric": entry.get("numeric"),
             "policy_tags": policy_tags[:3],
         })
 
@@ -2264,6 +2628,7 @@ def analyze_keyword_heatmap(brief: dict, top_n: int = 40) -> dict:
         "total_mentions": total_mentions,
         "total_signals": total_signals,
         "total_titles": total_titles,
+        "numeric_ratio": numeric_ratio,
         "overall_bias": overall_bias,
         "bull_all": bull_all,
         "bear_all": bear_all,
@@ -2696,6 +3061,38 @@ def analyze_policy(brief: dict, series: dict | None = None, deep: bool = True) -
     data["headline"] = _compose_policy_headline(data)
     # 近30日全球政策 → 股市影响不跑 LSTM，浅层接口也返回，供页面与 ?deep=0 使用。
     data["market_impact"] = policy_impact.analyze_policy_market_impact(brief)
+    # ── 改进（研报栏目方案）：边界敏感性 + 反方论据 + 多空辩论 ──
+    # 总分贴近判定阈值（±0.45 / ±1.2，容差 0.05）时明示「结论对边界敏感」。
+    data["boundary"] = []
+    for m in (data["market_impact"].get("markets") or []):
+        try:
+            score = float(m.get("score") or 0)
+        except (TypeError, ValueError):
+            continue
+        near = next((t for t in (0.45, 1.2, -0.45, -1.2) if abs(score - t) <= 0.05), None)
+        if near is not None:
+            data["boundary"].append({"market": str(m.get("name") or ""),
+                                     "score": round(score, 2), "near": near})
+    # 每个净多维度配一句可证伪的反面论据（确定性模板，不引入新推断）。
+    data["counter"] = []
+    press_top = [e["tag"] for e in data.get("pressure_buckets") or []][:1]
+    for e in (data.get("opportunity_buckets") or [])[:3]:
+        if press_top:
+            text = (f"反方：若{press_top[0]}维度回暖分流，或{e['tag']}缺少后续发文确认，"
+                    f"该机会判断失效。")
+        else:
+            text = f"反方：若{e['tag']}后续无发文确认，热度回落后机会判断失效。"
+        data["counter"].append({"tag": e["tag"], "text": text})
+    # 多空辩论：双方各取窗口内既有证据，裁决句来自鹰鸽取向（模板化组装）。
+    support = [str(x.get("title") or x.get("id") or "") for x in
+               (data["market_impact"].get("support_events") or [])][:2]
+    pressure = [str(x.get("title") or x.get("id") or "") for x in
+                (data["market_impact"].get("pressure_events") or [])][:2]
+    data["debate"] = compose_debate(
+        support or [f"净多维度：{'、'.join(data['up_tags'][:2]) or '无'}"],
+        pressure or [f"净空维度：{'、'.join(data['down_tags'][:2]) or '无'}"],
+        f"裁决：{data['stance']}（鹰 {hawk} · 鸽 {dove}）——以窗口内已核验发文为准，不外推。",
+    )
     if deep:
         data.update(analyze_policy_deep(data, brief, series=series))
     return data
@@ -5406,7 +5803,7 @@ def _mark_numeric_hl(html: str) -> str:
     return re.sub(r'<span class="((?:tag|hl)(?:-d)?)">([^<]*)</span>', _repl, html)
 
 
-def _indicator_lab_card(level: int = 2) -> str:
+def _indicator_lab_card(level: int = 2, report: dict | None = None) -> str:
     """「指标实测」卡：公式库 10 指标 × 同花顺看盘四指数日K（结果 / 解读 / 调研）。
 
     用户口径（2026-12-07）：推送要的是用公式库分析同花顺数据的结果，不是公式过程。
@@ -5416,7 +5813,7 @@ def _indicator_lab_card(level: int = 2) -> str:
     if level <= 0:
         return ""
     try:
-        report = indicator_lab.analyze()
+        report = report if isinstance(report, dict) else indicator_lab.analyze()
     except Exception:
         return ""
     if not isinstance(report, dict) or not report.get("ok"):
@@ -5552,6 +5949,8 @@ def build_html(
     max_length: int | None = None,
     quant: dict | None = None,
     radar: dict | None = None,
+    review_line: str | None = None,
+    indicator: dict | None = None,
 ) -> str:
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
 
@@ -5643,10 +6042,22 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div class="ev"><b>港股 ETF 双标的</b>｜{pair_text}</div>'
             f'<div class="ev">映射口径：{mapping}</div>'
         )
+        meta_bits = []
+        if entry.get("trend"):
+            meta_bits.append(f"提及 {entry['trend']}")
+        if entry.get("expires"):
+            meta_bits.append(f"有效期至 {str(entry['expires'])[5:]}")
+        track = entry.get("track")
+        if track:
+            meta_bits.append(f"记分 {track['hits']}/{track['n']}（{track['rate']}%）")
+        else:
+            meta_bits.append("记分待积累")
+        head += f'<div class="sub" style="margin-top:2px;">{"　·".join(meta_bits)}</div>'
         evidence_rows = []
         for ev in entry["evidence"]:
             evidence_rows.append(
-                f'<div class="ev">· {_esc(ev.get("source") or "")}｜{_hl(_trunc(str(ev.get("title") or ""), 50))}</div>'
+                f'<div class="ev">· {_esc(ev.get("source") or "")}｜{_hl(_trunc(str(ev.get("title") or ""), 50))} '
+                f'{evidence_badge(ev.get("url") or "", "原文")}</div>'
             )
         return (
             f'<tr><td class="td-n">{rank:02d}</td>'
@@ -5767,6 +6178,18 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'当日样本中暂无政策面信号可统计，等待数据源刷新。</td></tr>'
         )
 
+    def _policy_extra_html(tight: bool = False) -> str:
+        """边界敏感性 + 反方论据（tight 档只留反方第一句，控容量）。"""
+        parts = []
+        for b in (policy.get("boundary") or [])[:2]:
+            parts.append(f'<div class="ev">边界：{_esc(str(b.get("market") or ""))} 总分 '
+                         f'{b.get("score")} 贴近阈值 {b.get("near")}，结论对边界敏感</div>')
+        for c in (policy.get("counter") or [])[: (1 if tight else 2)]:
+            parts.append(f'<div class="ev">{_esc(str(c.get("text") or ""))}</div>')
+        if not parts:
+            return ""
+        return f'<div style="margin-top:4px;">{"".join(parts)}</div>'
+
     def _policy_card(tight: bool = False) -> str:
         """``tight``：容量吃紧的收敛档位，只留表头 + 官方口径 + 热度第一，卡片本身不被整段砍掉。"""
         if not tight:
@@ -5784,6 +6207,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div class="card"><div class="hdr"><span class="tag">AI 政策分析</span>'
             f'<span class="sub">{policy["mentions"]} 条政策提及 · {policy["sources_hit"]} 个数据源</span></div>'
             f'<div class="txt">{_hl_policy(policy["headline"])}</div>'
+            f'{_policy_extra_html(tight)}'
             f'<table class="tbl-sub">{"".join(rows)}</table>'
             f'<div class="ftr">政策取向由鹰派 / 鸽派词库判定（否定表述自动反转，如「不再那么鸽派」计为鹰派）· '
             f'与「AI 每日总结」「AI 板块机会」共用同一批抓取标题</div></div>'
@@ -5947,14 +6371,32 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'<b>本版新纳入 {len(new_items)} 只港交所 ETF</b>：{codes_line}'
                 f'<div class="sub">多柜台：{multi_line}；已映射进下方热力格子</div></div>'
             )
+        # 改进：数值密度（NumberRate）+ Top3 关键词的首条证据（带原文链接角标）。
+        num_text = ""
+        if level >= 1 and heatmap.get("numeric_ratio") is not None:
+            num_text = f" · 数值密度 {round(float(heatmap.get('numeric_ratio') or 0) * 100)}%"
+        ev_html = ""
+        if level >= 2:
+            ev_parts = []
+            for kw in (heatmap.get("keywords") or [])[:3]:
+                ev_list = kw.get("evidence") or []
+                if not ev_list:
+                    continue
+                ev = ev_list[0]
+                badge = evidence_badge(ev.get("url") or "", ev.get("source") or "来源")
+                ev_parts.append(
+                    f'<div class="ev">· <b>{_esc(kw.get("keyword") or "")}</b> '
+                    f'{_hl(_trunc(str(ev.get("title") or ""), 44))} {badge}</div>')
+            ev_html = "".join(ev_parts)
         return (
             f'<div class="card"><div class="hdr"><span class="tag">AI 情绪热力图</span>'
             f'<span class="sub">{total_hit} 个关键词 · {total_mentions} 条线索 · 信号 {total_signals} 条</span></div>'
             f'<div class="txt">{headline_hm}</div>'
             f'<div style="margin:6px 0;"><span class="{bias_cls}">{_esc(overall_bias)}</span> '
-            f'<span class="sub">{total_hit} 词命中 · {"跨源≥4为确认信号，1-2源为噪音" if level>=1 else ""}</span></div>'
+            f'<span class="sub">{total_hit} 词命中{num_text} · {"跨源≥4为确认信号，1-2源为噪音" if level>=1 else ""}</span></div>'
             f'{new_html}'
             f'{top_html}'
+            f'{ev_html}'
             f'<table class="tbl" style="margin-top:6px;">{"".join(rows)}</table>'
             f'<table class="tbl-sub" style="margin-top:8px;">'
             f'<tr><td colspan="2" class="td-hdr"><span class="tag">投资级指标说明</span> <span class="sub">9 维量化 · 阈值写死可复算</span></td></tr>'
@@ -5991,6 +6433,15 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     def _render_policy_deep(level: int) -> str:
         """「AI 政策深度」卡片：近30日全球政策发布对股市的影响，其下保留知识库 / 术语 / 舆情 / 传导 / 推理链作对照。"""
         rows = [policy_impact.render_policy_impact_rows(policy.get("market_impact") or {}, _esc, level)]
+        # 多空辩论层（TradingAgents / FinRobot debate 模板）：多空各取既有证据 + 裁决句。
+        debate = policy.get("debate") or {}
+        if debate.get("judge"):
+            rows.append(_deep_hdr("多空辩论 · 证据与裁决", "模板化组装，证据来自窗口内已核验发文"))
+            if debate.get("bull"):
+                rows.append(_empty_row(f"多：{_trunc('；'.join(debate['bull']), 70)}"))
+            if debate.get("bear"):
+                rows.append(_empty_row(f"空：{_trunc('；'.join(debate['bear']), 70)}"))
+            rows.append(_empty_row(_trunc(str(debate["judge"]), 90)))
         # 以下是对照层：解释当日情绪与历史类比，不参与窗口计分，也不改写已核验发文。
         rows.append(_deep_hdr("当日对照 · 不计入窗口发文",
                               "知识库 / 术语 / 舆情 / 传导 / 推理链只做解释，不改窗口分"))
@@ -6127,9 +6578,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'<td class="td-p"><span class="tag">{_esc(point["label"])}</span> {text}</td></tr>'
             )
         review_rows_html = f'<table class="tbl-sub">' + "".join(review_rows) + "</table>"
+        v = market_verdict(block)
+        verdict_sub = (f'<span class="sub" style="margin-left:6px;">{v["label"]}·强度{v["strength"]}'
+                       f'·置信{v["confidence"]}</span>')
         return (
             f'<div class="mkt-block{wrap}">'
-            f'<div class="mkt-h"><span class="tag">{_esc(market_name)}</span> {bias_pill}</div>'
+            f'<div class="mkt-h"><span class="tag">{_esc(market_name)}</span> {bias_pill}{verdict_sub}</div>'
             f'<div class="txt">{_hl_review(block.get("headline") or "", block)}</div>'
             f'{index_strip}{review_rows_html}</div>'
         )
@@ -6202,7 +6656,31 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         """
         if not quant:
             return ""
-        return quant_daily.build_html_section(quant, level=level)
+        section = quant_daily.build_html_section(quant, level=level)
+        if level <= 0 or not section:
+            return section
+        extra = []
+        summary = _scorecard_summary_line()
+        if summary:
+            extra.append(summary)
+        stats = quant.get("provenance_stats") or {}
+        if stats.get("total"):
+            extra.append(f'数据溯源：{stats.get("live", 0)}/{stats.get("total", 0)} 实时'
+                         f' · {stats.get("proxy", 0)} 代理 · {stats.get("missing", 0)} 缺')
+        gate = _quant_risk_gate(quant)
+        if gate:
+            extra.append(gate)
+        if not extra:
+            return section
+        lines = "".join(f'<div class="sub" style="margin-top:3px;">{_esc(x)}</div>'
+                        for x in extra)
+        marker = '<div class="ftr">'
+        if marker in section:
+            idx = section.rfind(marker)
+            return section[:idx] + lines + section[idx:]
+        if section.endswith("</div>"):
+            return section[:-6] + lines + "</div>"
+        return section + lines
 
     def _render_indie_radar(level: int = 2) -> str:
         """「AI 独立开发雷达」卡片：7 模块精选 + 今日心法。
@@ -6415,6 +6893,35 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div class="ftr">按「板块 → 数据源」顺序取每源前 {per_source} 条、跨源去重后分组列出，不标注具体来源。</div></div>'
         )
 
+    def _brief_card(level: int) -> str:
+        """开篇卡：headline + 四观点 + 改进行（昨日复盘 / 置信 / 昨日差异 / 证伪 / 大纲）。"""
+        bits = []
+        if review_line:
+            bits.append(_esc(str(review_line)))
+        if analysis.get("confidence"):
+            bits.append(f"置信 {analysis['confidence']}")
+        changes = analysis.get("changes")
+        if isinstance(changes, dict) and changes.get("text"):
+            bits.append(f"变化 {_esc(changes['text'])}")
+        meta_html = (f'<div class="sub" style="margin-top:4px;">{"　·".join(bits)}</div>'
+                     if bits else "")
+        fa = analysis.get("falsifiers") or {}
+        fa_html = (f'<div class="sub" style="margin-top:2px;">{_esc(str(fa.get("text") or ""))}</div>'
+                   if level >= 1 and fa.get("text") else "")
+        outline_html = ""
+        if level >= 2:
+            o_rows = "".join(
+                f'<tr><td class="td-n">·</td><td class="td-t">'
+                f'<span class="tag">{_esc(o.get("label") or "")}</span> '
+                f'{_esc(o.get("line") or "")}</td></tr>'
+                for o in (analysis.get("outline") or []))
+            if o_rows:
+                outline_html = (f'<table class="tbl-sub" style="margin-top:4px;">'
+                                f'{o_rows}</table>')
+        return (f'<div class="card"><div class="hdr"><span class="tag">AI 每日总结</span></div>'
+                f'<div class="txt">{headline}</div>{meta_html}{fa_html}{points_html}'
+                f'{outline_html}</div>')
+
     def _render_full(max_per_src: int | None, deep_level: int = 2) -> str:
         # 分析栏目 + 正文最后的「全网快讯」列表；监测平台清单与数量遥测不进入正文。
         # ``max_per_src`` 为本次容量口径允许的每源条数，快讯列表最多 3 条，
@@ -6435,7 +6942,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'</div>{mtx_html}</div></div>'
             # 「AI 量化日报」放最开头：量化信号是决策入口，先给仓位与五维结论，再往下看叙事型栏目。
             + _render_quant(deep_level)
-            + f'<div class="card"><div class="hdr"><span class="tag">AI 每日总结</span></div><div class="txt">{headline}</div>{points_html}</div>'
+            + _brief_card(deep_level)
             + kanpan_card
             + heatmap_card
             + _policy_card(tight=deep_level < 2)
@@ -6443,7 +6950,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + opportunities_card
             + _render_indie_radar(deep_level)
             + _render_big_v(deep_level)
-            + _indicator_lab_card(deep_level)
+            + _indicator_lab_card(deep_level, indicator)
             + _news_card(per_source)
             + f'<div style="margin:8px 0 0;color:{muted};font-size:10px;text-align:center;">数据仅供参考，不构成投资建议</div>'
             + f'<div style="margin:6px 0 0;padding:6px 4px 0;border-top:1px solid {rule};color:{ink};font-size:10px;text-align:center;font-weight:700;">{_esc(author)}</div>'

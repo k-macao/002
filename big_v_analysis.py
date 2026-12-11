@@ -603,6 +603,16 @@ def analyze_big_v(
             "watch": ["停火核查机制", "Brent 与运费回落持续性", "AI 资本开支融资条件"],
         },
     ]
+    # 观察窗口（研报栏目改进）：每个情景给出到期日，供「预测记分卡」跟踪兑现。
+    from datetime import datetime as _dt, timedelta as _td
+    _window_days = {"base": 30, "escalation": 14, "detente": 21}
+    try:
+        _as_of_day = _dt.strptime(str(day), "%Y-%m-%d").date()
+    except Exception:
+        _as_of_day = date.today()
+    for _sc in scenarios:
+        _sc["window_days"] = _window_days.get(_sc.get("key"), 30)
+        _sc["deadline"] = (_as_of_day + _td(days=_sc["window_days"])).isoformat()
     fw = framework()
     counts = {
         "items": sum(1 for rec in matched),

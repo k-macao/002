@@ -9,6 +9,15 @@ brief-preview.html
 # 模板示例见 docs/quant_daily_example_20261026.md）
 reports/
 
+# 判断信号记分系统 / 开篇历史 / 雷达热度轨迹的本地账本（运行时状态，不入库；
+# 结构与口径见 signal_scorecard.py 与 docs/signal_scorecard.md）
+signal_scorecard_state.json
+signal_scorecard_state.json.tmp
+brief_history.json
+brief_history.json.tmp
+radar_history.json
+radar_history.json.tmp
+
 # 官方政策源头抓取缓存：由 policy_impact.py --refresh --write 或
 # .github/workflows/policy-ledger.yml 生成，需要入库（静态页与接口都读它）。
 # 显式声明只是为了提醒：这个文件是数据，不是产物。

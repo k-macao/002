@@ -304,5 +304,53 @@ class PageSectionTest(unittest.TestCase):
         self.assertIn("&lt;script&gt;", html)
 
 
+class TierClusterTrendTest(unittest.TestCase):
+    """源分层 / 跨源同项目聚类 / 续报趋势（GPT-Researcher source validation 思路）。"""
+
+    def _signals(self):
+        return {"ok": 3, "skipped": 0, "error": 0, "sources": [], "fetched_at": "",
+                "items": [
+                    {"title": "Foo App 2.0 发布", "url": "https://github.com/foo/app",
+                     "source_name": "GitHub Trending", "source": "GitHub Trending",
+                     "module": "opportunities"},
+                    {"title": "Foo App 2.0 发布！", "url": "https://www.producthunt.com/posts/foo",
+                     "source_name": "Product Hunt", "source": "Product Hunt",
+                     "module": "opportunities"},
+                    {"title": "完全不同的工具", "url": "https://www.v2ex.com/t/9",
+                     "source_name": "V2EX", "source": "V2EX", "module": "tools"},
+                ]}
+
+    def test_tiers_sum_and_cluster_across_sources(self):
+        report = ir.analyze(signals=self._signals(), as_of="2026-12-11")
+        tiers = report["tiers"]
+        self.assertEqual(sum(tiers.values()), 3)
+        self.assertEqual(tiers[1], 1)   # github.com → 官方
+        self.assertEqual(tiers[2], 2)   # producthunt + v2ex → 社区
+        self.assertEqual(tiers[3], 0)
+        clusters = report["clusters"]
+        self.assertEqual(len(clusters), 1)
+        self.assertEqual(clusters[0]["count"], 2)
+        self.assertEqual(len(clusters[0]["sources"]), 2)
+        self.assertIsNone(report["trend"])  # 无历史 → 不猜
+
+    def test_trend_from_history(self):
+        report = ir.analyze(signals=self._signals(), as_of="2026-12-11",
+                            history=["Foo App 2.0 发布", "昨日老项目"])
+        trend = report["trend"]
+        self.assertIsNotNone(trend)
+        self.assertEqual(trend["overlap"], 1)
+        self.assertIn("续报", trend["label"])
+
+    def test_history_roundtrip(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "radar_history.json")
+            self.assertTrue(ir.write_history(
+                {"modules": {"tools": [{"title": "X 工具"}]}}, path=path))
+            self.assertEqual(ir.load_history(path=path), ["X 工具"])
+            self.assertEqual(ir.load_history(path=path + ".missing"), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

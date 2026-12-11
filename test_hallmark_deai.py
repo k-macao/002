@@ -425,5 +425,17 @@ class IntegrationTest(EnvMixin):
         self.assertIn("Hallmark ·", html)
 
 
+class NumbersPreservedTest(unittest.TestCase):
+    """事实保护可回归断言：改写前后可见文本的数字序列必须完全一致（FinRpt 数值保真）。"""
+
+    def test_polish_preserves_numeric_sequence(self):
+        html_in = "<p>央行降准 0.25 个百分点，释放长期资金 5000 亿元，沪深300 涨 1.2%。</p>"
+        rep = hd.polish(html_in)
+        self.assertTrue(rep.get("numbers_preserved"), rep.get("numbers_lost"))
+        self.assertEqual(rep.get("numbers_lost"), [])
+        self.assertGreaterEqual(rep.get("numbers_before", 0), 4)
+        self.assertEqual(rep["numbers_before"], rep["numbers_after"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
