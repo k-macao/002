@@ -67,6 +67,9 @@ API_URL = os.environ.get("PUSHPLUS_API_URL", "https://www.pushplus.plus/send")
 # 群组编码：留空（默认）= 一对一推送，消息只发给 token 所属账号自己；
 # 只有显式配置 PUSHPLUS_TOPIC=oai.1 才切回一对多群组推送（群成员扫码入群后均可收到）。
 TOPIC = os.environ.get("PUSHPLUS_TOPIC", "").strip()
+# 推送标题：脚本定时推送与本地服务 POST /api/run 手动推送共用同一常量，
+# 改一处两条链路同步（原 PR #40 的结构性改进，标题值随当前口径）。
+PUSH_TITLE = "章鱼 AI·全景分析（对冲组合002）"
 SOURCES = sources.SOURCES
 
 # PushPlus 官方返回码 → 排查建议（https://www.pushplus.plus/doc/guide/code.html）
@@ -399,7 +402,7 @@ def main():
 
     # 敏感词对**全文**检测一次：分页后的每页都是全文子集 + 固定页眉，子集性质保证
     # 全文通过则每页通过（页眉文案是仓库固定文本，不含敏感词）。
-    title = "章鱼 AI·全景分析（对冲组合002）"
+    title = PUSH_TITLE
     gate = sensitive.check_push(title, content)
     print(f"敏感词检测：{gate['reason']}", flush=True)
     if not gate["ok"]:

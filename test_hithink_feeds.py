@@ -64,6 +64,24 @@ class NoKeyTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "no key")
 
+    def test_valuations_no_key(self):
+        result = hf.valuations()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "no key")
+        self.assertEqual(result["items"], [])
+
+    def test_anomaly_no_key(self):
+        result = hf.anomaly_counts()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "no key")
+        self.assertEqual(result["counts"], {})
+
+    def test_dragon_tiger_no_key(self):
+        result = hf.dragon_tiger()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "no key")
+        self.assertEqual(result["top"], [])
+
 
 class EnvelopeAndRetryTest(unittest.TestCase):
     """信封：code==0 才算成功；业务错不重试；4001/5001-5003/网络错指数退避 ≤3。"""
@@ -287,6 +305,50 @@ class HotListLimitTopicTest(unittest.TestCase):
                      "last_price": 6.0 + i, "price_change_ratio_pct": 1.5,
                      "prev_price": 5.9, "volume": 100, "turnover": 200}
                     for i, code in enumerate(codes) if code]})
+            if "valuations/snapshot" in url:
+                codes = str((params or {}).get("thscodes") or "").split(",")
+                rows = []
+                for i, code in enumerate(codes):
+                    if not code:
+                        continue
+                    row = {"thscode": code, "ticker": code.split(".")[0],
+                           "name": f"样本{i}", "pe_mrq": 20.0 + i, "ps_ttm": 3.0}
+                    if i != 1:                       # 首只给全字段；次只缺 pe_ttm/pb（None 不补零）
+                        row.update({"pe_ttm": 10.0 + i, "pb_mrq": 1.5})
+                    rows.append(row)
+                return _envelope({"timestamp": 1, "total": len(rows), "item": rows})
+            if "anomaly-analysis-list" in url:
+                return _envelope({"timestamp": 1, "item": [
+                    {"stock_name": "贵州茅台", "analysis_content": "解读A",
+                     "keyword_list": ["白酒"], "thscode": "600519.SH", "tag_name": "大涨"},
+                    {"stock_name": "宁德时代", "analysis_content": "解读B",
+                     "keyword_list": [], "thscode": "300750.SZ", "tag_name": "大涨"},
+                    {"stock_name": "某股", "analysis_content": "解读C",
+                     "keyword_list": [], "thscode": "000001.SZ", "tag_name": "快速拉升"},
+                ]})
+            if "dragon-tiger-list" in url:
+                self.assertEqual((params or {}).get("board_type"), "all")
+                return _envelope({"timestamp": 1, "board_type": "all",
+                                  "trade_date": "2026-12-11", "count": 4,
+                                  "stock_count": 4, "stock_items": [
+                    {"thscode": "002407.SZ", "ticker": "002407", "name": "多氟多",
+                     "change": 0.0999, "net_value": 1786253128.23, "net_rate": 0.119,
+                     "hot_rank": 2, "buy_value": 2674755016.05,
+                     "sell_value": 888501887.82, "limit_reason": "六氟磷酸锂涨价",
+                     "range_days": 1},
+                    {"thscode": "600519.SH", "ticker": "600519", "name": "贵州茅台",
+                     "change": 0.02, "net_value": 500000000.0, "net_rate": 0.05,
+                     "hot_rank": 9, "buy_value": 1e9, "sell_value": 5e8,
+                     "limit_reason": "", "range_days": 3},
+                    {"thscode": "000001.SZ", "ticker": "000001", "name": "平安银行",
+                     "change": -0.03, "net_value": -200000000.0, "net_rate": -0.02,
+                     "hot_rank": 30, "buy_value": 1e8, "sell_value": 3e8,
+                     "limit_reason": "异动", "range_days": 1},
+                    {"thscode": "600000.SH", "ticker": "600000", "name": "浦发银行",
+                     "change": 0.01, "net_value": 0.0, "net_rate": 0.0,
+                     "hot_rank": 50, "buy_value": 0.0, "sell_value": 0.0,
+                     "limit_reason": "", "range_days": 1},
+                ], "hot_money_items": []})
             if "limit-up-pool" in url:
                 return _envelope({"timestamp": 1,
                                   "pagination": {"total": up_total, "pages": 1,
@@ -388,6 +450,70 @@ class HotListLimitTopicTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["code"], 1001)
 
+    def test_valuations_parses_and_none_not_filled(self):
+        self._router()
+        result = hf.valuations(("600519.SH", "000001.SZ", "300750.SZ"))
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(len(result["items"]), 3)
+        first = result["items"][0]
+        self.assertEqual(first["pe_ttm"], 10.0)
+        self.assertEqual(first["pb_mrq"], 1.5)
+        self.assertEqual(first["ps_ttm"], 3.0)
+        # 次只缺 pe_ttm / pb_mrq → None 透传，不补零
+        self.assertIsNone(result["items"][1].get("pe_ttm"))
+        self.assertIsNone(result["items"][1].get("pb_mrq"))
+        # 请求夹取：篮子默认 30 只只发一次（上限 100/次）
+        self._router()
+        self.seen.clear()
+        result = hf.valuations()
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(result["items"]), 30)
+        self.assertEqual(len([p for u, p in self.seen if "valuations/snapshot" in u]), 1)
+
+    def test_valuations_limits_and_failure(self):
+        self.assertEqual(hf.valuations(())["error"], "no codes")
+        over = [f"60{i:04d}.SH" for i in range(101)]
+        self.assertEqual(hf.valuations(over)["error"], "over 100 codes")
+        self._router(fail_path="valuations/snapshot", fail_code=1003)
+        result = hf.valuations(("600519.SH",))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], 1003)
+
+    def test_anomaly_counts_parses(self):
+        self._router()
+        result = hf.anomaly_counts()
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(result["counts"], {"大涨": 2, "快速拉升": 1})
+        self.assertEqual(result["total"], 3)
+        # 请求带非涨跌停四类标签（涨停/跌停去重口径）
+        self.assertIn("SHARP_RISE", self.seen[-1][1]["tag_codes"])
+        self.assertNotIn("LIMIT_UP", self.seen[-1][1]["tag_codes"])
+        self._router(fail_path="anomaly-analysis-list", fail_code=3002)
+        result = hf.anomaly_counts()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], 3002)
+
+    def test_dragon_tiger_ranks_by_net_buy(self):
+        self._router()
+        result = hf.dragon_tiger()
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(result["trade_date"], "2026-12-11")
+        self.assertEqual(result["stock_count"], 4)
+        # 按净买入降序（资金佐证取正净买）；亿元换算 = 纯算术
+        self.assertEqual([t["name"] for t in result["top"]],
+                         ["多氟多", "贵州茅台", "浦发银行", "平安银行"])  # 0 > 负净买
+        self.assertEqual(result["top"][0]["net_yi"], 17.9)
+        self.assertEqual(result["top"][0]["reason"], "六氟磷酸锂涨价")
+        self.assertEqual(result["top"][0]["change_pct"], 9.99)
+        # 非法 board_type 归一为 all
+        self._router()
+        hf.dragon_tiger(board_type="bogus")
+        self.assertEqual(self.seen[-1][1]["board_type"], "all")
+        self._router(fail_path="dragon-tiger-list", fail_code=1002)
+        result = hf.dragon_tiger()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], 1002)
+
     def test_limit_stats_subcall_failure_degrades(self):
         self._router(fail_path="limit-down-pool", fail_code=1001)
         result = hf.limit_stats()
@@ -408,7 +534,7 @@ class VerifyAndCliTest(unittest.TestCase):
 
     def test_verify_without_key(self):
         report = hf.verify()
-        self.assertEqual(report["total"], 8)
+        self.assertEqual(report["total"], 11)
         self.assertEqual(report["passed"], 0)      # key 项本身在无 key 时 ok=False
         self.assertFalse(report["checks"][0]["ok"])
 

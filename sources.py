@@ -45,7 +45,7 @@
     lstm_policy_forecast()    : 纯 Python 单层 LSTM + BPTT，评估政策后的中长期走势节奏
     prophet_policy_decompose(): Prophet 式加性分解（趋势 + 季节 + 政策效应），剥离季节看政策窗口波动
     get_ashare_market(): 采集最新 A 股行情（东方财富主接口 → 腾讯证券备用接口 → 内置快照兜底）
-    analyze_ashare()   : 最新 A 股六维度看盘引擎（三大指数/成交额/涨跌家数/板块/资金/后市）
+    analyze_ashare()   : 最新 A 股看盘引擎（三大指数/成交额/涨跌家数/估值温度/板块/资金/后市）
     get_hk_market()    : 采集最新港股行情（恒生/恒生科技/国企指数，主备源 + 快照兜底）
     analyze_hk()       : 最新港股看盘引擎（三大指数/成交额/涨跌家数/板块/南向资金/后市）
     get_us_market()    : 采集最新美股行情（道指/标普/纳指，主备源 + 快照兜底）
@@ -274,7 +274,8 @@ SOURCE_META = [
     {"name": "EquityStack 政策承诺", "section": "civic", "collector": "equitystack_promises"},
     {"name": "EquityStack 法案追踪", "section": "civic", "collector": "equitystack_bills"},
     {"name": "GovTrack 国会立法",    "section": "civic",
-     "feed": "https://www.govtrack.us/events/events.rss?feeds=misc:activebills2"},
+     # 旧 events.rss?feeds=... 已失效（feeder.co 未跟踪）；新址为官网 feed 位址。
+     "feed": "https://www.govtrack.us/users/events-rss2.xpd?monitors=misc:activebills"},
 ]
 
 SOURCES = [m["name"] for m in SOURCE_META]
@@ -1182,7 +1183,10 @@ def _collect_page(url: str, pattern: str, limit: int, headers: dict | None = Non
 # ---------------------------------------------------------------- 公民科技 · 政治透明度 抓取器
 # g0v 生态的立法院开放 API 与 EquityStack 公开接口都是 JSON，这里只取公开条目做标题化。
 
-_LY_BILLS_API = "https://ly.govapi.tw/v2/bills"
+# 2025-08 起立法院 API 正式迁移至 v2 基座（老 ly.govapi.tw 端点官方已宣布不再维护），
+# 依据 legisTaiwan R 套件 Notice：https://davidycliao.github.io/legisTaiwan/
+# （原 PR #62 的链接修复，因分支漂移在 main 上重落地）
+_LY_BILLS_API = "https://v2.ly.govapi.tw/v2/bills"
 _EQUITYSTACK_API = "https://equitystack.org/api"
 
 
@@ -1475,7 +1479,7 @@ def _theme_hits(title: str, title_lower: str) -> frozenset:
 
 def market_verdict(block: dict) -> dict:
     """看盘结论：方向 = 主指数涨跌（±0.05% 容差），强度 = |涨跌幅| 分档，
-    置信 = 六维度数据齐全度。页面与记分系统共用同一口径。"""
+    置信 = 六维度数据齐全度（估值温度为可选维度，不计入）。页面与记分系统共用同一口径。"""
     block = block if isinstance(block, dict) else {}
     indices = block.get("indices") or [{}]
     try:
@@ -5421,7 +5425,10 @@ def _hithink_pv() -> dict | None:
 # 同花顺扩展端点的进程内缓存（900s，与雷达同款）：防页面重复渲染打满 4001 限流。
 # 无 key 时不写缓存——key 是运行期配置，不能被缓存锁死。
 _HITHINK_CACHE: dict = {"stats_at": 0.0, "stats_done": False, "stats": None,
-                        "hot_at": 0.0, "hot_done": False, "hot": None}
+                        "hot_at": 0.0, "hot_done": False, "hot": None,
+                        "val_at": 0.0, "val_done": False, "val": None,
+                        "ano_at": 0.0, "ano_done": False, "ano": None,
+                        "dt_at": 0.0, "dt_done": False, "dt": None}
 _HITHINK_TTL = 900.0
 
 
@@ -5473,6 +5480,69 @@ def _market_hot() -> dict | None:
     return result
 
 
+def _hithink_valuation() -> dict | None:
+    """同花顺估值快照（可选增强）：30 只大盘篮子 PE/PB → 看盘「估值温度」。
+
+    结果（含失败）进程内缓存 900s；无 key 直接返回不进缓存。
+    """
+    global _HITHINK_CACHE
+    try:
+        import hithink_feeds
+        if not hithink_feeds.is_enabled():
+            return None
+        if _HITHINK_CACHE.get("val_done") and \
+                time.time() - _HITHINK_CACHE.get("val_at", 0.0) < _HITHINK_TTL:
+            return _HITHINK_CACHE.get("val")
+        result_raw = hithink_feeds.valuations()
+        result = result_raw if isinstance(result_raw, dict) and result_raw.get("ok") else None
+    except Exception:
+        result = None
+    _HITHINK_CACHE.update({"val_done": True, "val": result, "val_at": time.time()})
+    return result
+
+
+def _hithink_anomaly() -> dict | None:
+    """同花顺异动解读（可选增强）：非涨跌停四类异动计数 → 看盘 breadth 尾注。
+
+    结果（含失败）进程内缓存 900s；无 key 直接返回不进缓存。
+    """
+    global _HITHINK_CACHE
+    try:
+        import hithink_feeds
+        if not hithink_feeds.is_enabled():
+            return None
+        if _HITHINK_CACHE.get("ano_done") and \
+                time.time() - _HITHINK_CACHE.get("ano_at", 0.0) < _HITHINK_TTL:
+            return _HITHINK_CACHE.get("ano")
+        result_raw = hithink_feeds.anomaly_counts()
+        result = result_raw if isinstance(result_raw, dict) and result_raw.get("ok") else None
+    except Exception:
+        result = None
+    _HITHINK_CACHE.update({"ano_done": True, "ano": result, "ano_at": time.time()})
+    return result
+
+
+def _hithink_dragon_tiger() -> dict | None:
+    """同花顺龙虎榜（可选增强）：最近交易日盘后榜 → 板块机会资金佐证行。
+
+    结果（含失败）进程内缓存 900s；无 key 直接返回不进缓存。
+    """
+    global _HITHINK_CACHE
+    try:
+        import hithink_feeds
+        if not hithink_feeds.is_enabled():
+            return None
+        if _HITHINK_CACHE.get("dt_done") and \
+                time.time() - _HITHINK_CACHE.get("dt_at", 0.0) < _HITHINK_TTL:
+            return _HITHINK_CACHE.get("dt")
+        result_raw = hithink_feeds.dragon_tiger()
+        result = result_raw if isinstance(result_raw, dict) and result_raw.get("ok") else None
+    except Exception:
+        result = None
+    _HITHINK_CACHE.update({"dt_done": True, "dt": result, "dt_at": time.time()})
+    return result
+
+
 def _pv_note(pv: dict | None) -> str:
     """同花顺量比注记：量比（两市成交额 / 5 日均额）→ 「（同花顺量比 1.28，较 5 日均额放量 28%）」。"""
     if not pv or not pv.get("ok"):
@@ -5512,12 +5582,39 @@ def _compose_ashare_turnover(turnover: dict | None, price_pct=None, pv: dict | N
     return text + "。"
 
 
-def _compose_ashare_breadth(breadth: dict | None, ls: dict | None = None) -> str:
+def _compose_ashare_valuation(val: dict | None) -> str:
+    """看盘「估值温度」（2026-12 覆盖审查落地）：30 只大盘篮子的 PE/PB 中位与区间。
+
+    同花顺估值快照只给指标、不给高低估结论——这里同样只报中位与区间（纯算术），
+    不作估值定性；未配置 key / 接口失败 → 缺数文案，不阻塞看盘。
+    """
+    if not isinstance(val, dict) or not val.get("ok"):
+        return "估值快照暂缺（同花顺估值接口未配置或失败），以量价与广度口径观察。"
+    items = val.get("items") or []
+    pes = [float(i["pe_ttm"]) for i in items
+           if isinstance(i, dict) and isinstance(i.get("pe_ttm"), (int, float))]
+    pbs = [float(i["pb_mrq"]) for i in items
+           if isinstance(i, dict) and isinstance(i.get("pb_mrq"), (int, float))]
+    if not pes and not pbs:
+        return "估值快照暂无有效指标（同花顺返回为空），以量价与广度口径观察。"
+    import statistics
+    parts = [f"篮子 {len(items)} 只"]
+    if pes:
+        parts.append(f"PE-TTM 中位 {statistics.median(pes):.1f}、区间 {min(pes):.1f}–{max(pes):.1f}")
+    if pbs:
+        parts.append(f"PB 中位 {statistics.median(pbs):.2f}")
+    return "、".join(parts) + "（同花顺估值快照，仅指标不作高低估结论）。"
+
+
+def _compose_ashare_breadth(breadth: dict | None, ls: dict | None = None,
+                             an: dict | None = None) -> str:
     """维度 ③ 涨跌家数与涨跌停：市场广度 + 连板梯队 + 情绪温度。
 
     ``ls`` = 同花顺涨停池实测（可选，见 docs/hithink_coverage.md）：
     东财口径缺涨停计数时用实测值兜底（标注「同花顺实测」）；可用时在句尾
     追加「最高连板 + 涨停归因 Top3」（首页样本超出 200 条时标「首页样本」）。
+    ``an`` = 同花顺异动解读计数（可选，2026-12 覆盖审查落地）：只含非涨跌停四类
+    标签（涨停/跌停已由涨停池与东财广度覆盖 → 去重），可用时再追加一条尾注。
     """
     b = breadth or {}
     parts = []
@@ -5562,6 +5659,14 @@ def _compose_ashare_breadth(breadth: dict | None, ls: dict | None = None) -> str
             text += "；同花顺涨停池：" + "、".join(tail)
             if ls.get("partial"):
                 text += "（首页样本）"
+    if isinstance(an, dict) and an.get("ok") and an.get("counts"):
+        counts = an["counts"]
+        order = ("大涨", "大跌", "快速拉升", "快速下挫")
+        bits = [f"{k} {counts[k]} 家" for k in order if isinstance(counts.get(k), int)]
+        bits += [f"{k} {v} 家" for k, v in counts.items()
+                 if k not in order and isinstance(v, int) and v]
+        if bits:
+            text += "；同花顺异动解读：" + "、".join(bits)
     return text + "。"
 
 
@@ -5686,7 +5791,8 @@ def _compose_ashare_outlook(market: dict, bias: str, venue: str = "A股") -> str
 
 
 def analyze_ashare(market: dict | None = None) -> dict:
-    """最新 A 股六维度 AI 复盘。``market`` 缺省时先尝试实时采集，失败回退内置快照。
+    """最新 A 股 AI 复盘：六维度 + 估值温度（同花顺可选维度，2026-12 覆盖审查落地）。
+    ``market`` 缺省时先尝试实时采集，失败回退内置快照。
 
     返回：
         date       复盘交易日（如 2026-08-27）
@@ -5697,20 +5803,24 @@ def analyze_ashare(market: dict | None = None) -> dict:
         leaders    领涨板块 [{name, note}]；laggards 领跌板块
         turnover   成交额 {amount 亿, delta 亿, unit}
         breadth    涨跌家数/涨跌停/连板信息
-        points     六维度观点 [{key, label, text}]
+        points     六维度 + 估值温度观点 [{key, label, text}]
     """
     market = market if market is not None else get_ashare_market()
     bias = _ashare_bias(market)
     price_pct = _market_price_pct(market)
     pv = _hithink_pv()          # 同花顺量价实测（可选；无 key / 失败 → None）
     ls = _hithink_limit_stats()  # 同花顺涨停池实测（可选；无 key / 失败 → None）
+    an = _hithink_anomaly()      # 同花顺异动解读（可选；无 key / 失败 → None）
+    val = _hithink_valuation()   # 同花顺估值快照（可选；无 key / 失败 → None）
     points = [
         {"key": "indices", "label": "三大指数",
          "text": _compose_ashare_indices(market.get("indices") or [])},
         {"key": "turnover", "label": "两市成交额",
          "text": _compose_ashare_turnover(market.get("turnover"), price_pct=price_pct, pv=pv)},
         {"key": "breadth", "label": "涨跌家数与涨跌停",
-         "text": _compose_ashare_breadth(market.get("breadth"), ls=ls)},
+         "text": _compose_ashare_breadth(market.get("breadth"), ls=ls, an=an)},
+        {"key": "valuation", "label": "估值温度（同花顺）",
+         "text": _compose_ashare_valuation(val)},
         {"key": "sectors", "label": "领涨 / 领跌板块",
          "text": _compose_ashare_sectors(market)},
         {"key": "funds", "label": "主力资金与北向资金",
@@ -6166,6 +6276,19 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         opp_rows.append(f'<tr><td colspan="2" class="td-hdr"><span class="tag-d">承压方向</span> <span class="sub">净空头信号板块 · 资金回避方向</span></td></tr>')
         for rank, entry in enumerate(pressure_sectors, 1):
             opp_rows.append(_opp_row(rank, entry, True))
+
+    # 龙虎榜资金佐证（同花顺，最近交易日盘后榜；可选增强，无 key / 失败不渲染此行）
+    dt = _hithink_dragon_tiger()
+    if isinstance(dt, dict) and dt.get("ok") and dt.get("top"):
+        dt_rows = [t for t in dt["top"] if isinstance(t, dict) and (t.get("net_yi") or 0) > 0][:3]
+        if dt_rows:
+            detail = "、".join(
+                f"{t.get('name') or ''} 净买 {t.get('net_yi')} 亿"
+                + (f"（{_trunc(str(t.get('reason') or ''), 18)}）" if t.get("reason") else "")
+                for t in dt_rows)
+            opp_rows.append(
+                f'<tr><td colspan="2" class="sub" style="padding:6px 0;">'
+                f'龙虎榜佐证（同花顺 · {dt.get("trade_date") or "最近交易日"}）：{detail}。</td></tr>')
 
     opportunities_card = (
         f'<div class="card"><div class="hdr">'

@@ -42,6 +42,8 @@ from urllib.parse import parse_qs
 from urllib.request import Request, urlopen
 
 import ah_pairs
+# 推送标题与 push_brief.py 共用同一常量，两条推送链路标题保持一致。
+from push_brief import PUSH_TITLE
 import deepseek_search
 import hallmark_deai
 import humanizer_zh
@@ -581,7 +583,7 @@ class Handler(SimpleHTTPRequestHandler):
 
         payload = {
             "token": token,
-            "title": "章鱼 AI·全景分析（对冲组合002）",
+            "title": PUSH_TITLE,
             "content": content,
             "template": "html",
         }
