@@ -1247,3 +1247,60 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   }
   window._quantReload=load;
 })();
+
+/* A+H 溢价看板：server.py 可用时用 /api/ah 覆盖；静态托管保留骨架与口径说明。 */
+(function(){
+  const wrap=document.getElementById('ahTableWrap');
+  const summaryEl=document.getElementById('ahSummary');
+  const pillEl=document.getElementById('ahPill');
+  if(!wrap) return;
+  function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function pctText(v){
+    if(typeof v!=='number'||!isFinite(v)) return '—';
+    const arrow=v>0?'↑':(v<0?'↓':'·');
+    return `${arrow} ${v>0?'+':''}${v.toFixed(2)}%`;
+  }
+  function premiumText(v){
+    if(typeof v!=='number'||!isFinite(v)) return '—';
+    const arrow=v>0?'↑':(v<0?'↓':'·');
+    return `${arrow} ${v>0?'+':''}${v.toFixed(2)}%`;
+  }
+  async function load(){
+    if(typeof isGithubPages!=='undefined' && isGithubPages) return;
+    try{
+      const res=await fetch('api/ah');
+      if(!res.ok) return;
+      const data=await res.json();
+      if(!data||!data.ok||!(data.rows||[]).length) return;
+      const stats=data.stats||{};
+      const fx=data.fx||{};
+      if(pillEl){
+        pillEl.textContent=`${stats.pairs_total||30} 对 · 有行情 ${stats.n||0}`
+          +(typeof stats.median==='number'?` · 溢价中位 ${stats.median}%`:'')
+          +(fx.rate?` · 汇率 ${fx.rate}`:' · 汇率暂缺');
+      }
+      if(summaryEl){
+        summaryEl.innerHTML=`<mark class="num">${stats.n||0}</mark> / ${stats.pairs_total||30} 对有双边行情`
+          +(typeof stats.median==='number'?`，溢价中位 <mark class="num">${stats.median}%</mark>`:'')
+          +(stats.top?`；溢价最高 ${esc(stats.top.name)} <mark class="num">${stats.top.premium}%</mark>`:'')
+          +(stats.bottom?`，最低 ${esc(stats.bottom.name)} <mark class="num">${stats.bottom.premium}%</mark>`:'')
+          +(stats.missing?`；缺行情 ${stats.missing} 对（A 侧缺 ${stats.missing_a||0} · H 侧缺 ${stats.missing_h||0}）`:'')
+          +`。A 价来源 ${esc((data.sources||{}).a||'暂缺')}，H 价来源 ${esc((data.sources||{}).h||'暂缺')}。`;
+      }
+      const rows=(data.rows||[]).slice(0,15).map(r=>{
+        const premium=(typeof r.premium==='number')
+          ?`<b>${premiumText(r.premium)}</b>${typeof r.premium_delta==='number'?`<small> ${r.premium_delta>0?'+':''}${r.premium_delta.toFixed(2)}</small>`:''}`
+          :'<b>溢价 —</b><small> 汇率暂缺</small>';
+        return `<tr><td><b>${esc(r.name)}</b><small> ${esc(r.a_code)} / ${esc(r.h_code)}</small></td>`
+          +`<td>${r.a} <small>${pctText(r.a_pct)}</small></td>`
+          +`<td>${r.h} <small>${pctText(r.h_pct)}</small></td>`
+          +`<td>${premium}</td></tr>`;
+      }).join('');
+      const missingRow=(stats.missing?`<tr><td colspan="4"><b>缺数 ${stats.missing} 对</b> 无双边行情（A 侧缺 ${stats.missing_a||0} · H 侧缺 ${stats.missing_h||0}），不参与溢价排名</td></tr>`:'');
+      wrap.innerHTML=`<table class="quant-action-table"><thead><tr>`
+        +`<th>标的（A / H 代码）</th><th>A 价（涨跌）</th><th>H 价 HKD（涨跌）</th><th>溢价（日变）</th>`
+        +`</tr></thead><tbody>${rows}${missingRow}</tbody></table>`;
+    }catch(e){ /* 静态托管 / 离线：保留骨架 */ }
+  }
+  load();
+})();

@@ -41,6 +41,11 @@
 第 ④ 步：敏感词检测（``sensitive.py``，对齐《网络信息内容生态治理规定》）：先按条剔除违规快讯，
 再扫描标题 + HTML；残留命中则放弃本次推送，退出码 4。正常财经 / 地缘新闻（战争、制裁、Iran 等）不会误伤。
 
+推送分页（2026-12-12）：正文超过单页上限（会员 10 万字 / 普通 2 万字，
+``PUSHPLUS_MAX_CHARS`` 可覆盖）时不再靠容量收敛砍内容，而是按顶层卡片边界
+切成 N 页逐页发送，每页带「第 i/N 页」页眉与标题后缀；单页装得下时逐字节
+保持原行为。``AH_PAIRS=0`` 关闭「A+H 溢价看板」取数。
+
 退出码：0 成功，1 未配置 token，2 推送失败，3 大盘数据非最新（已跳过推送），
 4 内容未通过敏感词检测（已跳过推送），5 设计层去 AI 味严格模式拦截（已跳过推送），
 6 文本层去 AI 味严格模式拦截（已跳过推送）。
@@ -94,20 +99,120 @@ def collect_brief():
 
 def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                   review_line=None, quant=None, indicator=None, radar=None,
-                  max_length=None):
+                  ah=None, max_length=None):
     """渲染 HTML 简报。``brief`` 缺省时现场抓取；推送路径先过敏感词过滤再传入。
 
     ``review_line`` 为记分系统生成的「昨日复盘」行；``quant`` / ``indicator`` /
-    ``radar`` 由 main 预先算好传入（同一进程只算一次），``max_length`` 用于
-    ``PUSH_TIER=summary`` 摘要版口径。
+    ``radar`` / ``ah`` 由 main 预先算好传入（同一进程只算一次），``max_length``
+    用于 ``PUSH_TIER=summary`` 摘要版口径。
     """
     if brief is None:
         brief = collect_brief()
     return sources.build_html(brief, now=now, review=review,
                               hk_review=hk_review, us_review=us_review,
                               review_line=review_line, quant=quant,
-                              indicator=indicator, radar=radar,
+                              indicator=indicator, radar=radar, ah=ah,
                               max_length=max_length)
+
+
+# 全量渲染的构建上限：分页在发送侧做，这里只防病态内容把构建拖垮。
+PUSH_BUILD_CAP = 600_000
+# 每页给页眉留的预算（实际页眉约 130 字符，留冗余避免装页后超限）。
+_PAGE_BANNER_BUDGET = 220
+
+
+def _top_level_blocks(body: str) -> list[str]:
+    """把 ``<div class="bg">`` 内的正文按**顶层块**切开（深度计数，不猜类名）。
+
+    块间空白/文本并入前一块，尾部残留并入最后一块——各块拼接 == 原文，
+    分页不丢任何字符。
+    """
+    cuts: list[tuple[int, int]] = []
+    depth = 0
+    start = None
+    index = 0
+    length = len(body)
+    while index < length:
+        if body.startswith("<div", index):
+            if depth == 0:
+                start = index
+            depth += 1
+            index += 4
+        elif body.startswith("</div>", index):
+            depth -= 1
+            index += 6
+            if depth == 0 and start is not None:
+                cuts.append((start, index))
+                start = None
+        else:
+            index += 1
+    if not cuts:
+        return [body] if body.strip() else []
+    blocks = []
+    prev_end = 0
+    for block_start, block_end in cuts:
+        blocks.append(body[prev_end:block_end])
+        prev_end = block_end
+    if prev_end < length:
+        blocks.append(body[prev_end:])
+    return blocks
+
+
+def paginate_content(content: str, cap: int) -> list[str]:
+    """推送分页：超 ``cap`` 时按顶层卡片边界切分，每页 ≤ cap。
+
+    - 单页装得下 → ``[content]`` 原样（既有单页行为逐字节不变）。
+    - 结构识别不了（没有 ``<div class="bg">``）→ 保守不切。
+    - 单个顶层块超限 → 按字符硬切（病态兜底，宁可拦腰也先发得出去）。
+    """
+    if cap <= 0 or len(content) <= cap:
+        return [content]
+    open_marker = '<div class="bg">'
+    marker_index = content.find(open_marker)
+    if marker_index < 0:
+        return [content]
+    head = content[: marker_index + len(open_marker)]
+    close = "</div>"
+    body = content[marker_index + len(open_marker):].rstrip()
+    if body.endswith(close):
+        body = body[: -len(close)]
+    blocks = _top_level_blocks(body)
+    if not blocks:
+        return [content]
+    available = cap - len(head) - len(close) - _PAGE_BANNER_BUDGET
+    if available < 400:
+        return [content]          # cap 比页壳还紧，切了也发不出去
+    pieces: list[str] = []
+    for block in blocks:
+        if len(block) > available:
+            pieces.extend(block[offset:offset + available]
+                          for offset in range(0, len(block), available))
+        else:
+            pieces.append(block)
+    pages: list[list[str]] = []
+    current: list[str] = []
+    current_len = 0
+    for piece in pieces:
+        if current and current_len + len(piece) > available:
+            pages.append(current)
+            current, current_len = [], 0
+        current.append(piece)
+        current_len += len(piece)
+    if current:
+        pages.append(current)
+    if len(pages) <= 1:
+        return [content]          # 切完仍只有一页 → 原样，避免无谓变化
+    total = len(pages)
+    result = []
+    for page_no, chunk in enumerate(pages, 1):
+        banner = (
+            f'<div style="margin:0 0 6px;padding:5px 8px;border:1px dashed #b5b5b5;'
+            f'border-radius:6px;font-size:11px;color:#555;text-align:center;'
+            f'font-weight:700;">章鱼 AI·全景分析 · 第 {page_no}/{total} 页'
+            f'（共 {total} 页，超长自动分页）</div>'
+        )
+        result.append(head + banner + "".join(chunk) + close)
+    return result
 
 
 def _skip_market_check() -> bool:
@@ -226,12 +331,27 @@ def main():
                         if sources.INDIE_RADAR_ENABLED else None)
     except Exception:
         radar_report = None
+    # A+H 溢价看板：AH_PAIRS=0 关闭；无双边行情时 analyze 返回 ok=False → 整卡省略。
+    ah_report = None
+    ah_enabled = os.environ.get("AH_PAIRS", "1").strip().lower() not in (
+        "0", "false", "off", "no")
+    if ah_enabled:
+        try:
+            import ah_pairs
+            candidate = ah_pairs.analyze()
+            if isinstance(candidate, dict) and candidate.get("ok"):
+                ah_report = candidate
+        except Exception as error:
+            print(f"A+H 看板取数跳过：{error}", flush=True)
 
+    # 完整版按 PUSH_BUILD_CAP 全量渲染（不再向容量收敛要空间），超单页上限时
+    # 发送侧分页；PUSH_TIER=summary 仍按 12,000 收敛成单页。
     content = build_content(datetime.now(), review=review, brief=brief,
                             hk_review=hk_review, us_review=us_review,
                             review_line=review_line, quant=quant,
                             indicator=indicator_report, radar=radar_report,
-                            max_length=tier_max)
+                            ah=ah_report,
+                            max_length=tier_max or PUSH_BUILD_CAP)
 
     # ── 登记今日判断 + 落盘开篇历史 / 雷达轨迹（页面与明日推送只读）──
     try:
@@ -277,64 +397,78 @@ def main():
         return 6
     content = human["content"]
 
-    payload = {
-        "token": token,
-        "title": "章鱼 AI·全景分析（对冲组合002）",
-        "content": content,
-        "template": "html",
-    }
-    # 默认一对一：不带 topic 字段；只有显式配置群组编码才走一对多。
-    if TOPIC:
-        payload["topic"] = TOPIC
-
-    gate = sensitive.check_push(payload["title"], payload["content"])
+    # 敏感词对**全文**检测一次：分页后的每页都是全文子集 + 固定页眉，子集性质保证
+    # 全文通过则每页通过（页眉文案是仓库固定文本，不含敏感词）。
+    title = "章鱼 AI·全景分析（对冲组合002）"
+    gate = sensitive.check_push(title, content)
     print(f"敏感词检测：{gate['reason']}", flush=True)
     if not gate["ok"]:
         print("跳过推送：内容未通过敏感词检测，本次不推。", flush=True)
         print(f"诊断：{json.dumps(gate, ensure_ascii=False)}", flush=True)
         return 4
 
-    try:
-        request = Request(
-            API_URL,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urlopen(request, timeout=15) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        # HTTP 层失败时也尽量读出服务端返回体，避免丢失错误详情。
-        detail = ""
+    pages = paginate_content(content, max_chars)
+    total_pages = len(pages)
+    if total_pages > 1:
+        print(f"诊断：正文 {len(content):,} 字符超过单页上限 {max_chars:,}，"
+              f"按卡片边界分 {total_pages} 页发送", flush=True)
+
+    for page_no, page in enumerate(pages, 1):
+        payload = {
+            "token": token,
+            "title": title + (f"（第{page_no}/{total_pages}页）" if total_pages > 1 else ""),
+            "content": page,
+            "template": "html",
+        }
+        # 默认一对一：不带 topic 字段；只有显式配置群组编码才走一对多。
+        if TOPIC:
+            payload["topic"] = TOPIC
+
         try:
-            detail = error.read().decode("utf-8", "replace")
-        except Exception:
-            pass
-        print(f"错误：PushPlus 请求失败：{error}；返回内容：{detail}", flush=True)
-        return 2
-    except (URLError, TimeoutError, json.JSONDecodeError) as error:
-        print(f"错误：PushPlus 请求失败：{error}", flush=True)
-        return 2
+            request = Request(
+                API_URL,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(request, timeout=15) as response:
+                result = json.loads(response.read().decode("utf-8"))
+        except HTTPError as error:
+            # HTTP 层失败时也尽量读出服务端返回体，避免丢失错误详情。
+            detail = ""
+            try:
+                detail = error.read().decode("utf-8", "replace")
+            except Exception:
+                pass
+            print(f"错误：PushPlus 请求失败（第 {page_no}/{total_pages} 页）：{error}；"
+                  f"返回内容：{detail}", flush=True)
+            return 2
+        except (URLError, TimeoutError, json.JSONDecodeError) as error:
+            print(f"错误：PushPlus 请求失败（第 {page_no}/{total_pages} 页）：{error}",
+                  flush=True)
+            return 2
 
-    if result.get("code") != 200:
-        code = result.get("code")
-        data_detail = result.get("data")
-        print(f"错误：PushPlus 拒绝：code={code}, msg={result.get('msg', '')}", flush=True)
-        # 官方文档：code=999 等错误需「具体查看返回内容」，打印完整返回体定位根因。
-        print(f"诊断：PushPlus 完整返回={json.dumps(result, ensure_ascii=False)}", flush=True)
-        if data_detail and any(kw in str(data_detail) for kw in ("过大", "超长", "限制", "大小")):
-            hint = (f"推送内容超过 PushPlus 限制（{data_detail}）。本仓库默认按 10 万字会员口径生成；"
-                    f"若账号实际未开通会员，请在 Secrets 中设 PUSHPLUS_MEMBER=0 退回 2 万字精选口径，"
-                    f"或用 PUSHPLUS_MAX_CHARS 指定字符上限")
-        else:
-            hint = PUSHPLUS_ERROR_HINTS.get(code)
-            if hint and data_detail and str(data_detail) not in hint:
-                hint += f"｜服务端返回：{data_detail}"
-        if hint:
-            print(f"排查建议：{hint}", flush=True)
-        return 2
+        if result.get("code") != 200:
+            code = result.get("code")
+            data_detail = result.get("data")
+            print(f"错误：PushPlus 拒绝：code={code}, msg={result.get('msg', '')}；"
+                  f"第 {page_no}/{total_pages} 页", flush=True)
+            # 官方文档：code=999 等错误需「具体查看返回内容」，打印完整返回体定位根因。
+            print(f"诊断：PushPlus 完整返回={json.dumps(result, ensure_ascii=False)}", flush=True)
+            if data_detail and any(kw in str(data_detail) for kw in ("过大", "超长", "限制", "大小")):
+                hint = (f"推送内容超过 PushPlus 限制（{data_detail}）。本仓库默认按 10 万字会员口径生成；"
+                        f"若账号实际未开通会员，请在 Secrets 中设 PUSHPLUS_MEMBER=0 退回 2 万字精选口径，"
+                        f"或用 PUSHPLUS_MAX_CHARS 指定字符上限")
+            else:
+                hint = PUSHPLUS_ERROR_HINTS.get(code)
+                if hint and data_detail and str(data_detail) not in hint:
+                    hint += f"｜服务端返回：{data_detail}"
+            if hint:
+                print(f"排查建议：{hint}", flush=True)
+            return 2
 
-    print(f"推送成功：{payload['title']}", flush=True)
+    print(f"推送成功：{title}" + (f"（共 {total_pages} 页）" if total_pages > 1 else ""),
+          flush=True)
     return 0
 
 

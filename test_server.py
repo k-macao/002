@@ -237,6 +237,31 @@ class ServerSmokeTest(unittest.TestCase):
         self.assertIn("独立开发者", prompt)
         self.assertIn('"dailyWisdom"', prompt)
 
+    def test_ah_endpoint_returns_board(self):
+        # GET /api/ah?demo=1：内置示例包（server 是子进程，进程内 mock 够不着，
+        # 按 /api/quant?demo=1 惯例走 demo 路由）；断言结构与 demo 显式标注。
+        status, raw = request(self.base, "GET", "/api/ah?demo=1")
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data.get("demo"))          # 示例包必须自我标注，不冒充实时
+        self.assertEqual(data["column"], "A+H 溢价看板")
+        self.assertEqual(data["rows"][0]["name"], "工商银行")
+        self.assertEqual(data["stats"]["pairs_total"], 30)
+        self.assertEqual(data["fx"]["rate"], 0.92)
+        self.assertIn("示例", data["sources"]["a"])
+
+    def test_ah_endpoint_live_shape(self):
+        # 实时路由（不打参数）：200 + 形状契约；离线环境 ok=False 如实报错，
+        # 联网环境可能 ok=True——只断言键与类型，不锁值。
+        status, raw = request(self.base, "GET", "/api/ah")
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertIn("ok", data)
+        self.assertIn("rows", data)
+        self.assertIn("stats", data)
+        self.assertIn("error", data)
+
     def test_run_without_token_is_503_not_405(self):
         status, raw = request(
             self.base, "POST", "/api/run", body={},

@@ -12,6 +12,8 @@
 - SKIP_MARKET_CHECK=1 → 跳过闸门照常推送（测试/应急通道）；
 - 违规快讯被 filter_brief 剔除后仍可推送；HTML 残留敏感词 → 退出码 4；
 - SKIP_SENSITIVE_CHECK / SENSITIVE_FORCE 与新鲜度闸门同一套环境变量风格。
+- 推送分页：正文超单页上限（PUSHPLUS_MAX_CHARS）→ 按卡片边界切 N 页逐页发送，
+  每页 ≤ 上限、标题带「第 i/N 页」；单页装得下时只发一次且标题不变。
 """
 import json
 import os
@@ -176,6 +178,169 @@ class MarketGateTest(unittest.TestCase):
         rc = self._push_once(fresh=True)
         self.assertEqual(rc, 0)
         self.assertTrue(os.path.exists(self.record_file))
+
+
+class _FakeResponse:
+    """替身 urlopen 的返回体：main() 只用 ``with ... as r: json.loads(r.read())``。"""
+
+    def __init__(self, payload):
+        self._data = json.dumps(payload).encode("utf-8")
+
+    def read(self):
+        return self._data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class PaginationTest(unittest.TestCase):
+    """推送分页：超上限按卡片边界切页逐页发送，单页时行为逐字节不变。"""
+
+    def setUp(self):
+        self._orig_collect_all = sources.collect_all
+        self._orig_collect_market = sources.collect_market_for_push
+        self._orig_build_html = sources.build_html
+        self._orig_topic = push_brief.TOPIC
+        push_brief.TOPIC = ""
+        sources.collect_all = _demo_brief
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_state_env = {
+            key: os.environ.get(key)
+            for key in ("SIGNAL_SCORECARD_PATH", "BRIEF_HISTORY_PATH", "RADAR_HISTORY_PATH")}
+        os.environ["SIGNAL_SCORECARD_PATH"] = os.path.join(self._tmp.name, "signal.json")
+        os.environ["BRIEF_HISTORY_PATH"] = os.path.join(self._tmp.name, "brief_history.json")
+        os.environ["RADAR_HISTORY_PATH"] = os.path.join(self._tmp.name, "radar_history.json")
+        os.environ["PUSHPLUS_TOKEN"] = "fake-token-page"
+        os.environ.pop("PUSHPLUS_MAX_CHARS", None)
+        os.environ.pop("PUSH_TIER", None)
+        os.environ["AH_PAIRS"] = "0"          # 分页用例不带 A+H 取数（离线确定性）
+        for key in ("SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",
+                    "SKIP_SENSITIVE_CHECK", "SENSITIVE_FORCE", "SENSITIVE_LEXICON"):
+            os.environ.pop(key, None)
+        self.sent: list[dict] = []
+
+    def tearDown(self):
+        sources.collect_all = self._orig_collect_all
+        sources.collect_market_for_push = self._orig_collect_market
+        sources.build_html = self._orig_build_html
+        push_brief.TOPIC = self._orig_topic
+        for key, value in self._old_state_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self._tmp.cleanup()
+        for key in ("PUSHPLUS_TOKEN", "PUSHPLUS_MAX_CHARS", "PUSH_TIER", "AH_PAIRS",
+                    "SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",
+                    "SKIP_SENSITIVE_CHECK", "SENSITIVE_FORCE", "SENSITIVE_LEXICON"):
+            os.environ.pop(key, None)
+
+    def _run_main(self, fake_urlopen):
+        """注入大盘新鲜度 + 替身 urlopen 后执行 main()，返回退出码。"""
+        sources.collect_market_for_push = lambda: _injected_freshness(True)
+        import unittest.mock as mock
+        with mock.patch.object(push_brief, "urlopen", fake_urlopen):
+            return push_brief.main()
+
+    def _capture(self):
+        def fake_urlopen(request, timeout=None):
+            self.sent.append(json.loads(request.data.decode("utf-8")))
+            return _FakeResponse({"code": 200, "msg": "ok"})
+        return fake_urlopen
+
+    # ---------- 纯函数 ----------
+    def test_paginate_single_page_passthrough(self):
+        doc = "<style>x</style><div class=\"bg\"><div class=\"card\">a</div></div>"
+        self.assertEqual(push_brief.paginate_content(doc, 10_000), [doc])
+        self.assertEqual(push_brief.paginate_content("no-marker" * 100, 10), 
+                         ["no-marker" * 100])   # 结构不认识 → 保守不切
+
+    def test_paginate_splits_at_card_bounds(self):
+        head = '<style>x</style><div class="bg">'
+        cards = "".join(f'<div class="card"><div class="hdr">卡{i}</div>{"p" * 700}</div>'
+                        for i in range(16))
+        doc = head + cards + '<div class="foot">数据仅供参考</div></div>'
+        cap = 3000
+        pages = push_brief.paginate_content(doc, cap)
+        self.assertGreater(len(pages), 1)
+        for index, page in enumerate(pages, 1):
+            self.assertLessEqual(len(page), cap)
+            self.assertTrue(page.startswith(head))
+            self.assertTrue(page.endswith("</div>"))
+            self.assertIn(f"第 {index}/{len(pages)} 页", page)
+        # 不丢字符：剥掉页眉后逐页拼接 == 原 body
+        import re
+        def strip(page):
+            return re.sub(r'<div style="margin:0 0 6px.*?</div>', "", page,
+                          count=1, flags=re.S)
+        rebuilt = "".join(strip(p)[len(head):-len("</div>")] for p in pages)
+        self.assertEqual(rebuilt, doc[len(head):-len("</div>")])
+
+    def test_paginate_oversized_block_hard_splits(self):
+        head = '<div class="bg">'
+        doc = head + '<div class="card">' + "q" * 9000 + "</div></div>"
+        pages = push_brief.paginate_content(doc, 3000)
+        self.assertGreater(len(pages), 1)
+        for page in pages:
+            self.assertLessEqual(len(page), 3000)
+
+    # ---------- main() 集成 ----------
+    def test_default_single_send_unchanged(self):
+        # 默认会员 10 万字口径：演示简报单页装得下 → 只发一次、标题不带页码。
+        rc = self._run_main(self._capture())
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0]["title"], "章鱼 AI·全景分析（对冲组合002）")
+        self.assertNotIn("第 1/1 页", self.sent[0]["content"])
+
+    def test_overflow_paginates_each_page_within_cap(self):
+        # 把单页上限压到 8,000：演示简报必须切成多页，逐页 ≤ 上限。
+        os.environ["PUSHPLUS_MAX_CHARS"] = "8000"
+        rc = self._run_main(self._capture())
+        self.assertEqual(rc, 0)
+        self.assertGreater(len(self.sent), 1)
+        total = len(self.sent)
+        for index, payload in enumerate(self.sent, 1):
+            self.assertLessEqual(len(payload["content"]), 8000)
+            self.assertIn(f"（第{index}/{total}页）", payload["title"])
+            self.assertEqual(payload["token"], "fake-token-page")
+            self.assertNotIn("topic", payload)     # 仍是一对一
+            self.assertIn(f"第 {index}/{total} 页", payload["content"])
+        # 分页是全文子集：首卡（量化日报）与靠后的卡片（大 V 分析）都要在场，
+        # 且首卡落在第 1 页（快讯卡默认 NEWS_CARD_ENABLED=False 本就不渲染）。
+        joined = "".join(p["content"] for p in self.sent)
+        self.assertIn("AI 量化日报", joined)
+        self.assertIn("大 V 分析", joined)
+        self.assertIn("AI 量化日报", self.sent[0]["content"])
+
+    def test_ah_card_flows_into_push(self):
+        # AH_PAIRS 开 + 夹具注入 → 推送正文带 A+H 溢价看板卡。
+        os.environ.pop("AH_PAIRS", None)
+        import ah_pairs
+        import unittest.mock as mock
+        fixture = {"ok": True, "column": "A+H 溢价看板", "as_of": "2026-12-12",
+                   "rows": [{"name": "工商银行", "a_code": "601398.SH",
+                             "h_code": "01398.HK", "a": 6.05, "a_pct": 1.2,
+                             "h": 5.02, "h_pct": -0.4, "h_cny": 4.62,
+                             "premium": 30.9, "premium_prev": 28.7,
+                             "premium_delta": 2.2}],
+                   "stats": {"n": 1, "pairs_total": 30, "missing": 29,
+                             "missing_a": 0, "missing_h": 29, "median": 30.9},
+                   "fx": {"rate": 0.92, "label": "港币兑人民币中间价"},
+                   "sources": {"a": "同花顺金融数据", "h": "东方财富",
+                               "fx": "东方财富汇率"},
+                   "missing_names": [], "error": "",
+                   "disclaimer": "仅作观察，不构成投资建议。"}
+        with mock.patch.object(ah_pairs, "analyze", return_value=fixture):
+            rc = self._run_main(self._capture())
+        self.assertEqual(rc, 0)
+        content = self.sent[0]["content"]
+        self.assertIn("A+H 溢价看板", content)
+        self.assertIn("工商银行", content)
+        self.assertIn("溢价 +30.90%", content)
 
 
 if __name__ == "__main__":

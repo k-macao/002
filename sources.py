@@ -6036,6 +6036,7 @@ def build_html(
     radar: dict | None = None,
     review_line: str | None = None,
     indicator: dict | None = None,
+    ah: dict | None = None,
 ) -> str:
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
 
@@ -6043,6 +6044,8 @@ def build_html(
     标题与重点用黑色粗体，柠檬绿（#b5e61d）做标签、高亮、点阵与分段进度条点缀，
     辅助信息用中性灰，避免邮件客户端中的复杂布局。
     ``now`` 保留在接口中以兼容现有调用，但报告标题不展示推送时间。
+    ``ah`` 为「A+H 溢价看板」报告（ah_pairs.analyze()）；None 或无行时整卡省略，
+    离线与容量测试路径不受影响（推送由 push_brief 预先算好传入）。
     ``review`` 为 A 股看盘结果；缺省时自动调用 analyze_ashare()（实时采集 → 快照兜底）。
     ``hk_review`` / ``us_review`` 为港股、美股看盘结果；缺省时分别调用 analyze_hk() / analyze_us()。
     2026-10-28 起「AI 政策研报」整栏下线（思维导图 / LSTM × Prophet / 结构化研报），
@@ -6339,6 +6342,60 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div style="margin-top:6px;color:{ink};font-size:11px;">'
             f'<span class="tag">市场热度</span> {" · ".join(bits)}'
             f'<span class="sub">（同花顺热榜）</span></div>'
+        )
+
+    def _render_ah(level: int) -> str:
+        """「A+H 溢价看板」卡：30 对 AH 的现价与折溢价（ah_pairs.analyze）。
+
+        无报告 / 无行 → ""（整卡省略）；行数随容量档 3/6/10 收敛；
+        汇率缺失时溢价列如实写「汇率暂缺」，不编汇率。
+        """
+        if not isinstance(ah, dict) or not (ah.get("rows") or []):
+            return ""
+        rows = ah["rows"]
+        stats = ah.get("stats") or {}
+        fx = ah.get("fx") or {}
+        sources_map = ah.get("sources") or {}
+        limit = 3 if level <= 0 else (6 if level == 1 else 10)
+        sub_bits = [f'{stats.get("pairs_total", 0)} 对']
+        if isinstance(stats.get("n"), int):
+            sub_bits.append(f'有行情 {stats["n"]}')
+        if stats.get("median") is not None:
+            sub_bits.append(f'溢价中位 {stats["median"]}%')
+        if sources_map.get("a") and sources_map.get("h"):
+            sub_bits.append(f'A{sources_map["a"]}·H{sources_map["h"]}')
+        sub_bits.append(f'汇率 {fx.get("rate")}' if fx.get("rate") else "汇率暂缺")
+        row_html = []
+        for entry in rows[:limit]:
+            def _arrow(value):
+                if not isinstance(value, (int, float)):
+                    return "—"
+                return f"{'↑' if value > 0 else ('↓' if value < 0 else '·')} {value:+.2f}%"
+            premium = entry.get("premium")
+            premium_text = (f"溢价 {premium:+.2f}%" if isinstance(premium, (int, float))
+                            else "溢价 —")
+            delta = entry.get("premium_delta")
+            delta_text = f"（{delta:+.2f}）" if isinstance(delta, (int, float)) else ""
+            row_html.append(
+                f'<tr><td class="td-n">{_esc(entry.get("name") or "")}</td>'
+                f'<td class="td-p">A {_esc(str(entry.get("a") or "—"))} {_arrow(entry.get("a_pct"))}'
+                f'　H {_esc(str(entry.get("h") or "—"))} HKD {_arrow(entry.get("h_pct"))}'
+                f'　<b>{premium_text}{delta_text}</b></td></tr>')
+        # 缺数放进数据行（页脚口径文字会被 meta_text 整段剥掉，行数据不会）。
+        missing = stats.get("missing") or 0
+        if missing:
+            row_html.append(
+                f'<tr><td class="td-n">缺数</td>'
+                f'<td class="td-p">{missing} 对无双边行情'
+                f'（A 侧缺 {stats.get("missing_a", 0)} · H 侧缺 {stats.get("missing_h", 0)}）'
+                f'，不参与溢价排名</td></tr>')
+        return (
+            f'<div class="card"><div class="hdr"><span class="tag">A+H 溢价看板</span>'
+            f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
+            f'<table class="tbl-sub">{"".join(row_html)}</table>'
+            f'<div class="ftr">{_esc(str(ah.get("disclaimer") or ""))}'
+            f'　A 价 {sources_map.get("a") or "暂缺"} · H 价 {sources_map.get("h") or "暂缺"}'
+            f'　实时结果见 <code>/api/ah</code></div></div>'
         )
 
     def _render_heatmap(level: int) -> str:
@@ -7058,6 +7115,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + _render_quant(deep_level)
             + _brief_card(deep_level)
             + kanpan_card
+            + _render_ah(deep_level)
             + heatmap_card
             + _policy_card(tight=deep_level < 2)
             + policy_deep_cards

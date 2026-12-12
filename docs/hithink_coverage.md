@@ -106,3 +106,4 @@
 | a-share/anomaly-analysis | 看盘异动解读维度 | 字段与东财广度的去重 |
 | dragon-tiger（席位） | 板块机会资金佐证 | 盘后数据时点与推送时间匹配 |
 | meta/tickers-search | 看盘/热力图个股名消歧 | 仅在出现裸代码时按需调用 |
+| ~~a-share/prices 批量快照~~ | **已落地**：A+H 溢价看板 A 侧（2026-12-12，见 docs/ah_pairs.md） | 同花顺无港股行情 → H 侧走东财、汇率走候选序列 |

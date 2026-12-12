@@ -59,6 +59,11 @@ class NoKeyTest(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "no key")
 
+    def test_stock_quotes_no_key(self):
+        result = hf.stock_quotes(("600519.SH",))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "no key")
+
 
 class EnvelopeAndRetryTest(unittest.TestCase):
     """信封：code==0 才算成功；业务错不重试；4001/5001-5003/网络错指数退避 ≤3。"""
@@ -275,6 +280,13 @@ class HotListLimitTopicTest(unittest.TestCase):
                      "pinned_flag": 1, "pin_label": "置顶", "propagation_chain": "a->b",
                      "source_created_at": "2026-12-04 11:00:00"},
                 ]})
+            if "prices/snapshot" in url:
+                codes = str((params or {}).get("thscodes") or "").split(",")
+                return _envelope({"total": len(codes), "item": [
+                    {"thscode": code, "ticker": code.split(".")[0],
+                     "last_price": 6.0 + i, "price_change_ratio_pct": 1.5,
+                     "prev_price": 5.9, "volume": 100, "turnover": 200}
+                    for i, code in enumerate(codes) if code]})
             if "limit-up-pool" in url:
                 return _envelope({"timestamp": 1,
                                   "pagination": {"total": up_total, "pages": 1,
@@ -354,6 +366,28 @@ class HotListLimitTopicTest(unittest.TestCase):
         self.assertTrue(result["partial"])            # 归因/连板仅首页样本
         self.assertEqual(result["max_streak"], 3)
 
+    def test_stock_quotes_chunks_and_parses(self):
+        # 30 个代码 → 3 块 × 10（契约未声明批量上限，按 10 个/块分块）
+        codes = [f"60{i:04d}.SH" for i in range(30)]
+        self._router()
+        result = hf.stock_quotes(codes)
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(len(result["quotes"]), 30)
+        snapshot_calls = [p for u, p in self.seen if "prices/snapshot" in u]
+        self.assertEqual(len(snapshot_calls), 3)
+        for params in snapshot_calls:
+            self.assertLessEqual(len(params["thscodes"].split(",")), 10)
+        quote = result["quotes"]["600000.SH"]
+        self.assertEqual(quote["last"], 6.0)
+        self.assertEqual(quote["pct"], 1.5)
+
+    def test_stock_quotes_empty_and_failure(self):
+        self.assertEqual(hf.stock_quotes([])["error"], "no codes")
+        self._router(fail_path="prices/snapshot", fail_code=1001)
+        result = hf.stock_quotes(("600519.SH",))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], 1001)
+
     def test_limit_stats_subcall_failure_degrades(self):
         self._router(fail_path="limit-down-pool", fail_code=1001)
         result = hf.limit_stats()
@@ -374,7 +408,7 @@ class VerifyAndCliTest(unittest.TestCase):
 
     def test_verify_without_key(self):
         report = hf.verify()
-        self.assertEqual(report["total"], 7)
+        self.assertEqual(report["total"], 8)
         self.assertEqual(report["passed"], 0)      # key 项本身在无 key 时 ok=False
         self.assertFalse(report["checks"][0]["ok"])
 
