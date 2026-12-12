@@ -495,6 +495,127 @@ def topic_topics(limit: int = 10) -> dict:
 
 
 # ---------------------------------------------------------------- 自检
+# ---------------------------------------------------------------- 估值 / 异动解读 / 龙虎榜
+# 2026-12 覆盖审查「后续可接」落地（docs/hithink_coverage.md）：
+# - valuations-snapshot → 看盘「估值温度」维度（选样规则：与 A+H 看板同一批 30 只大盘篮子）
+# - anomaly-analysis     → 看盘异动解读尾注（只取非涨跌停标签，涨停/跌停已由涨停池+东财广度覆盖）
+# - dragon-tiger         → 板块机会资金佐证（省略 date = 最近交易日；12:30/19:30 推送时点
+#                          拿到的都是最近一个完整交易日的盘后榜）
+
+# 估值篮子：30 只大盘蓝筹（与 ah_pairs.PAIRS 的 A 侧同批，选样口径见 docs/ah_pairs.md）
+VALUATION_CODES = (
+    "601398.SH", "601988.SH", "601939.SH", "601288.SH", "601328.SH",
+    "600036.SH", "601318.SH", "601628.SH", "601601.SH", "600028.SH",
+    "601857.SH", "601088.SH", "601600.SH", "600019.SH", "600029.SH",
+    "601111.SH", "601390.SH", "601186.SH", "600941.SH", "601728.SH",
+    "600050.SH", "600030.SH", "601888.SH", "600585.SH", "002594.SZ",
+    "000338.SZ", "601899.SH", "000002.SZ", "601607.SH", "600011.SH",
+)
+# 异动标签：只取四类非涨跌停异动（LIMIT_UP/LIMIT_DOWN 已由涨停池与东财广度覆盖 → 去重）
+ANOMALY_TAGS = "SHARP_RISE,SHARP_FALL,RAPID_RALLY,RAPID_DECLINE"
+
+
+def valuations(thscodes=None) -> dict:
+    """估值快照：``{ok, source, items, error}``。
+
+    ``GET /api/a-share/valuations/snapshot``；契约上限 100 只/次（篮子 30 → 1 次）。
+    items = ``[{thscode, name, pe_ttm, pe_mrq, pb_mrq, ps_ttm, pcf_ttm}]``，
+    数值缺失保持 None（不补零）；接口不给高低估结论，只透传指标。
+    """
+    source_codes = VALUATION_CODES if thscodes is None else thscodes
+    codes = [_norm_code(c) for c in source_codes if _norm_code(c)]
+    if not codes:
+        return {"ok": False, "source": SOURCE, "items": [], "error": "no codes"}
+    if len(codes) > 100:                      # 契约硬上限，超出即参数错（1003）
+        return {"ok": False, "source": SOURCE, "items": [], "error": "over 100 codes"}
+    result = _call("/api/a-share/valuations/snapshot", {"thscodes": ",".join(codes)})
+    if not result["ok"]:
+        return {"ok": False, "source": SOURCE, "items": [],
+                "error": result["error"], "code": result.get("code")}
+    items = []
+    for row in _items(result.get("data") or {}):
+        if not isinstance(row, dict):
+            continue
+        code = _norm_code(row.get("thscode"))
+        if not code:
+            continue
+        items.append({
+            "thscode": code, "name": str(row.get("name") or ""),
+            "pe_ttm": _num(row.get("pe_ttm")), "pe_mrq": _num(row.get("pe_mrq")),
+            "pb_mrq": _num(row.get("pb_mrq")), "ps_ttm": _num(row.get("ps_ttm")),
+            "pcf_ttm": _num(row.get("pcf_ttm")),
+        })
+    if not items:
+        return {"ok": False, "source": SOURCE, "items": [], "error": "empty snapshot"}
+    return {"ok": True, "source": SOURCE, "items": items, "error": ""}
+
+
+def anomaly_counts(tag_codes: str = ANOMALY_TAGS) -> dict:
+    """个股异动解读计数：``{ok, source, counts, total, error}``。
+
+    ``GET /api/a-share/special-data/anomaly-analysis-list?tag_codes=...``（当日全量，
+    不分页）；``counts`` = ``{展示名: 条数}``（如「大涨」），按请求标签顺序无关、
+    服务端 ``tag_name`` 分组；``total`` = 当日命中总条数。业务错 3002（当日数据暂缺）
+    如实返回 ok=False。
+    """
+    tags = str(tag_codes or "").strip()
+    if not tags:
+        return {"ok": False, "source": SOURCE, "counts": {}, "total": 0, "error": "no tags"}
+    result = _call("/api/a-share/special-data/anomaly-analysis-list",
+                   {"tag_codes": tags})
+    if not result["ok"]:
+        return {"ok": False, "source": SOURCE, "counts": {}, "total": 0,
+                "error": result["error"], "code": result.get("code")}
+    counts: dict = {}
+    total = 0
+    for row in _items(result.get("data") or {}):
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("tag_name") or "").strip() or "未标注"
+        counts[name] = counts.get(name, 0) + 1
+        total += 1
+    return {"ok": True, "source": SOURCE, "counts": counts, "total": total, "error": ""}
+
+
+def dragon_tiger(board_type: str = "all") -> dict:
+    """龙虎榜榜单：``{ok, source, trade_date, stock_count, top, error}``。
+
+    ``GET /api/a-share/special-data/dragon-tiger-list?board_type=...``；省略 ``date``
+    = 最近一个交易日（契约：今天是交易日则取上一交易日，否则取今天之前最近交易日），
+    即盘后完整榜——与 12:30 / 19:30 推送时点匹配。``top`` = 股票维度按 ``net_value``
+    （龙虎榜净买入，元）降序前 5，字段 ``{name, net_yi, change_pct, reason, range_days}``，
+    ``net_yi`` 单位亿元（保留 1 位小数，纯算术换算）。
+    """
+    board = str(board_type or "all").strip()
+    if board not in ("all", "org", "hot_money"):
+        board = "all"
+    result = _call("/api/a-share/special-data/dragon-tiger-list",
+                   {"board_type": board})
+    if not result["ok"]:
+        return {"ok": False, "source": SOURCE, "trade_date": "", "stock_count": 0,
+                "top": [], "error": result["error"], "code": result.get("code")}
+    data = result.get("data") or {}
+    rows = [r for r in _items(data) if isinstance(r, dict)]
+    # stock_items / hot_money_items：普通榜与游资榜字段容器不同（契约：互斥填充）
+    if not rows and isinstance(data.get("stock_items"), list):
+        rows = [r for r in data["stock_items"] if isinstance(r, dict)]
+    ranked = sorted(rows, key=lambda r: -(_num(r.get("net_value")) or 0.0))  # 净买入降序
+    top = []
+    for row in ranked[:5]:
+        net = _num(row.get("net_value"))
+        top.append({
+            "name": str(row.get("name") or ""),
+            "net_yi": round((net or 0.0) / 1e8, 1),
+            "change_pct": round((_num(row.get("change")) or 0.0) * 100, 2),
+            "reason": str(row.get("limit_reason") or ""),
+            "range_days": int(_num(row.get("range_days")) or 1),
+        })
+    return {"ok": True, "source": SOURCE,
+            "trade_date": str(data.get("trade_date") or ""),
+            "stock_count": int(_num(data.get("stock_count")) or len(rows)),
+            "top": top, "error": ""}
+
+
 def _probe(name: str, fn) -> dict:
     """跑一项并计时：不写死期望值，接口改字段这里立刻显示错误原文。"""
     start = time.perf_counter()
@@ -508,8 +629,9 @@ def _probe(name: str, fn) -> dict:
             "elapsed_ms": round((time.perf_counter() - start) * 1000),
             "detail": {k: v for k, v in (result or {}).items()
                        if k in ("signal", "label", "vol_ratio", "price_pct", "quotes",
-                     "up", "down", "broken", "max_streak", "partial")
-            or k in ("items", "reasons") and ok}}
+                     "up", "down", "broken", "max_streak", "partial",
+                     "counts", "total", "trade_date", "stock_count")
+            or k in ("items", "reasons", "top") and ok}}
 
 
 def verify() -> dict:
@@ -525,6 +647,9 @@ def verify() -> dict:
         _probe("涨停池（涨停/跌停/炸板 + 归因）", limit_stats),
         _probe("热门专题（Top5）", lambda: topic_topics(limit=5)),
         _probe("A 股批量快照（贵州茅台）", lambda: stock_quotes(("600519.SH",))),
+        _probe("估值快照（大盘篮子）", lambda: valuations(VALUATION_CODES[:3])),
+        _probe("异动解读（非涨跌停四类）", lambda: anomaly_counts()),
+        _probe("龙虎榜（最近交易日）", dragon_tiger),
     ]
     passed = sum(1 for item in checks if item["ok"])
     return {

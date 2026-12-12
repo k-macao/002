@@ -46,18 +46,19 @@
 | 3 | 推送前·文本去AI味 | 文本规则 | humanizer_zh | — | 不适用 |
 | 4 | AI 量化日报 | 策略量价实测 | **已用** price_volume | limit-up-statistics 等 | **已用**；涨停情绪可作 regime 输入但会改 61 测试的策略口径 → 暂不接 |
 | 5 | AI 每日总结 | 主题/多空样本 | 新闻标题词库 | topic-hot-list 可作主题证据 | **不接**：加源改变 bias 样本口径（词库统计口径是既定验收项） |
-| 6 | AI 看盘 | 量价 + 广度 | **已用** price_volume；广度走东财 | limit-up-pool / limit-down-pool / limit-break-pool | **落地 ①**：维度③ 涨停归因尾注 + 东财缺数时实测兜底 |
+| 6 | AI 看盘 | 量价 + 广度 | **已用** price_volume；广度走东财 | limit-up-pool / limit-down-pool / limit-break-pool、**valuations-snapshot**、**anomaly-analysis** | **落地 ①③**：维度③ 涨停归因尾注 + 东财缺数时实测兜底；**估值温度维度**（30 只大盘篮子 PE/PB 中位与区间，不作高低估结论）+ **异动解读尾注**（非涨跌停四类标签，涨停/跌停与涨停池·东财广度去重） |
 | 7 | AI 情绪热力图 | 关键词热度（新闻） | 标题词库 | **hot-stock-list、topic-hot-list** | **落地 ②**：「市场热度」块（热股 Top5 + 专题 Top3） |
 | 8 | AI 政策分析 | 政策文本 + 指数分位 | 自算 | — | 不适用（行情数据无诉求） |
 | 9 | AI 政策深度 | 政策文本 | 自算 | — | 不适用 |
-| 10 | AI 板块机会 | 板块线索 + 盘面验证 | 标题词库 30 板块 | limit_up_reason 归因 | **经看盘维度③统一呈现**（归因即板块线索），机会卡不加块：避免动容量与证据口径；新概念端点在端内禁区 |
+| 10 | AI 板块机会 | 板块线索 + 盘面验证 | 标题词库 30 板块 | limit_up_reason 归因、**dragon-tiger** | **经看盘维度③统一呈现**（归因即板块线索）；新概念端点在端内禁区；**落地 ③**：卡尾「龙虎榜佐证」行（最近交易日盘后榜，净买 Top3，无 key 整行省略） |
 | 11 | AI 独立开发雷达 | 海外社区信号 | 19 源抓取 | — | 不适用 |
 | 12 | 大 V 分析 | 社媒帖 | 抓取 + 解析 | — | 不适用 |
 | 13 | 全网搜索 | 检索结果 | Google News RSS / DeepSeek | news-flash 可作快讯源 | **不接**：快讯卡「不标注来源」是既定口径，搜索源结构变动需单独评审 |
 | 14 | 指标公式库 | 指数日K | **已用** index_klines ×4 指数 ×10 指标 | prices（个股） | **不接**：指标实测口径=四指数日K，扩个股属口径扩张 |
 
 覆盖率结论：**有行情/榜单数据诉求且不碰既定口径的栏目全部接上**（看盘、热力图、
-量化、指标库）；文本/社媒类栏目与口径锁定类栏目如实标注不接原因。
+量化、指标库、A+H 看板、龙虎榜佐证）；文本/社媒类栏目与口径锁定类栏目如实标注不接原因；
+fund 域流向数据属端内禁区、单标的财务接口成本高，均在第四节给了复查结论。
 
 ## 三、本次落地
 
@@ -80,6 +81,18 @@
    渲染 `_hot_block` 一行（热股带 ↑↓ 趋势箭头、专题截断 26 字，标「同花顺热榜」）；
    **level 0 摘要版不渲染**（19,500 字符配额口径）。`/api/heatmap` 自动携带该字段。
 
+### 第二批落地（2026-12-12，「后续可接」清单开工）
+
+| 函数 | 端点 | 返回 | 接线 |
+|---|---|---|---|
+| `valuations(thscodes=None)` | `GET /api/a-share/valuations/snapshot`（≤100 只/次，篮子 30 → 1 次） | `{ok, items:[{thscode,name,pe_ttm,pe_mrq,pb_mrq,ps_ttm,pcf_ttm}]}`，缺字段 None 不补零 | 看盘新维度 **「估值温度（同花顺）」**（`_compose_ashare_valuation`）：PE-TTM/PB 中位与区间纯算术，**不作高低估结论**（接口本身也不给）；选样规则 = 与 A+H 看板同一批 30 只大盘篮子（`VALUATION_CODES`） |
+| `anomaly_counts()` | `GET /api/a-share/special-data/anomaly-analysis-list?tag_codes=SHARP_RISE,SHARP_FALL,RAPID_RALLY,RAPID_DECLINE`（当日全量不分页） | `{ok, counts:{大涨:n,…}, total}` | 看盘维度③尾注「同花顺异动解读」；**只取非涨跌停四类**（涨停/跌停已由涨停池与东财广度覆盖 → 去重口径） |
+| `dragon_tiger(board_type="all")` | `GET /api/a-share/special-data/dragon-tiger-list`（省略 date = 最近交易日） | `{ok, trade_date, stock_count, top:[{name,net_yi,change_pct,reason,range_days}]}`（净买入降序，亿元=纯算术换算） | 板块机会卡尾 **「龙虎榜佐证」行**（净买 Top3，缺 reason 则省括注）；**盘后时点前提已满足**：12:30/19:30 推送拿到的都是最近一个完整交易日的榜 |
+
+- `hithink_feeds --check` 现为 **11 项**（原 8 + 3 新端点）。
+- 三个新包装器 `_hithink_valuation / _hithink_anomaly / _hithink_dragon_tiger`
+  与涨停池同款：进程内缓存 900s、无 key 直接 None 不进缓存、异常一律 None 不阻塞。
+
 ### 防限流与降级
 
 - `_hithink_limit_stats` / `_market_hot` 结果（含失败）**进程内缓存 900s**
@@ -98,12 +111,14 @@
 
 ## 四、后续可接清单（需要时从这里开工）
 
-| 端点 | 潜在栏目 | 前提 |
+| 端点 | 潜在栏目 | 前提 / 状态 |
 |---|---|---|
-| news-flash（6 栏目快讯） | 全网搜索新源 / 每日总结主题 | 单独评审来源标注与 bias 口径 |
-| a-share/limit-up-statistics | 量化日报 regime 输入 | 61 个 quant 测试的策略口径评审 |
-| a-share/valuations-snapshot（≤100 只批量） | 看盘估值温度 / 板块机会排序佐证 | 选样规则（宽基成分 or 机会 Top 板块龙头） |
-| a-share/anomaly-analysis | 看盘异动解读维度 | 字段与东财广度的去重 |
-| dragon-tiger（席位） | 板块机会资金佐证 | 盘后数据时点与推送时间匹配 |
-| meta/tickers-search | 看盘/热力图个股名消歧 | 仅在出现裸代码时按需调用 |
+| news-flash（6 栏目快讯） | 全网搜索新源 / 每日总结主题 | 单独评审来源标注与 bias 口径 —— **未动**（加源改变 bias 样本口径，需单独评审） |
+| a-share/limit-up-statistics | 量化日报 regime 输入 | 61 个 quant 测试的策略口径评审 —— **未动** |
+| ~~a-share/valuations-snapshot~~ | 看盘估值温度 | **已落地**（第二批：30 只大盘篮子，PE/PB 中位与区间，不作高低估结论） |
+| ~~a-share/anomaly-analysis~~ | 看盘异动解读维度 | **已落地**（第二批：非涨跌停四类标签，与涨停池/东财广度去重） |
+| ~~dragon-tiger~~ | 板块机会资金佐证 | **已落地**（第二批：最近交易日盘后榜，12:30/19:30 推送时点匹配） |
+| meta/tickers-search | 看盘/热力图个股名消歧 | 仅在出现裸代码时按需调用 —— **未接**（当前无裸代码消歧诉求） |
+| a-share/financials(-indicators)（**单标的**接口） | 研报式栏目 A 股财务数据流 | **暂不接**：财务报表为单 thscode/次（N 只 = N 次调用），批量只有估值快照已接；后续若出现单龙头深挖场景再按需接入 |
+| fund 域（fund-market / performance / portfolio…） | 公募基金栏目诉求 | **复查结论：不接**——原设想的「指数基金申赎流向」`fund/etf-flow-net-inflow-historical` 属 **9 个端内专用禁区文档之一**（key 调用返回 2004）；其余 fund 端点服务公募基金全系数据，本仓库没有基金栏目，无栏目级诉求。`hk_etf_pairs` 的 ETF 双标的维持东财/腾讯行情口径 |
 | ~~a-share/prices 批量快照~~ | **已落地**：A+H 溢价看板 A 侧（2026-12-12，见 docs/ah_pairs.md） | 同花顺无港股行情 → H 侧走东财、汇率走候选序列 |

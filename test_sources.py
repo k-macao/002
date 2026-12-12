@@ -2463,12 +2463,14 @@ class AshareReviewTest(unittest.TestCase):
         # 周五 2026-08-28 → 当天 2026-08-28
         self.assertEqual(sources._get_fallback_review_date(date(2026, 8, 28)), "2026-08-28")
 
-    def test_analyze_ashare_has_six_dimensions(self):
+    def test_analyze_ashare_has_seven_dimensions(self):
+        # 六维度 + 「估值温度（同花顺）」可选维度（2026-12 覆盖审查落地）；
+        # 无 key 时该维度给缺数文案，标签列表保持稳定。
         review = sources.analyze_ashare(market=sources._ASHARE_SNAPSHOT)
         self.assertEqual(review["date"], sources._ASHARE_SNAPSHOT["date"])
         self.assertEqual(
             [p["label"] for p in review["points"]],
-            ["三大指数", "两市成交额", "涨跌家数与涨跌停",
+            ["三大指数", "两市成交额", "涨跌家数与涨跌停", "估值温度（同花顺）",
              "领涨 / 领跌板块", "主力资金与北向资金", "后市观点与策略"],
         )
         self.assertTrue(all(p["text"] for p in review["points"]))
@@ -3051,12 +3053,18 @@ class HithinkCoverageTest(unittest.TestCase):
         # 清同花顺扩展缓存：夹具结果不能跨用例串味（与雷达缓存同款的隔离手法）
         sources._HITHINK_CACHE.update(
             {"stats_at": 0.0, "stats_done": False, "stats": None,
-             "hot_at": 0.0, "hot_done": False, "hot": None})
+             "hot_at": 0.0, "hot_done": False, "hot": None,
+             "val_at": 0.0, "val_done": False, "val": None,
+             "ano_at": 0.0, "ano_done": False, "ano": None,
+             "dt_at": 0.0, "dt_done": False, "dt": None})
 
     def tearDown(self):
         sources._HITHINK_CACHE.update(
             {"stats_at": 0.0, "stats_done": False, "stats": None,
-             "hot_at": 0.0, "hot_done": False, "hot": None})
+             "hot_at": 0.0, "hot_done": False, "hot": None,
+             "val_at": 0.0, "val_done": False, "val": None,
+             "ano_at": 0.0, "ano_done": False, "ano": None,
+             "dt_at": 0.0, "dt_done": False, "dt": None})
 
     # ---------- 看盘 breadth × limit_stats ----------
     def test_breadth_tail_with_limit_stats(self):
@@ -3129,7 +3137,10 @@ class HithinkCoverageTest(unittest.TestCase):
                                              "items": self._hot_fixture()["topics"],
                                              "error": ""}), \
              mock.patch.object(sources, "_hithink_pv", return_value=None), \
-             mock.patch.object(sources, "_hithink_limit_stats", return_value=None):
+             mock.patch.object(sources, "_hithink_limit_stats", return_value=None), \
+             mock.patch.object(sources, "_hithink_anomaly", return_value=None), \
+             mock.patch.object(sources, "_hithink_valuation", return_value=None), \
+             mock.patch.object(sources, "_hithink_dragon_tiger", return_value=None):
             heatmap = sources.analyze_keyword_heatmap(self._brief())
             out = sources.build_html(self._brief())
         mh = heatmap["market_hot"]
@@ -3165,6 +3176,72 @@ class HithinkCoverageTest(unittest.TestCase):
              mock.patch.object(hithink_feeds, "topic_topics",
                                return_value={"ok": False, "error": "y"}):
             self.assertIsNone(sources._market_hot())
+
+
+    # ---------- 估值温度 / 异动解读 / 龙虎榜佐证（2026-12 覆盖审查第二批） ----------
+    def test_valuation_point_renders_and_degrades(self):
+        from unittest import mock
+        fixture = {"ok": True, "source": "同花顺金融数据", "error": "", "items": [
+            {"thscode": "600519.SH", "name": "贵州茅台", "pe_ttm": 21.4,
+             "pe_mrq": 20.9, "pb_mrq": 7.2, "ps_ttm": 10.3, "pcf_ttm": 19.8},
+            {"thscode": "601398.SH", "name": "工商银行", "pe_ttm": 7.1,
+             "pe_mrq": 6.9, "pb_mrq": 0.7, "ps_ttm": 3.0, "pcf_ttm": 5.0},
+            {"thscode": "600036.SH", "name": "招商银行", "pe_ttm": 9.8,
+             "pe_mrq": 9.5, "pb_mrq": 1.1, "ps_ttm": 4.2, "pcf_ttm": 8.1},
+        ]}
+        with mock.patch.object(sources, "_hithink_valuation", return_value=fixture), \
+             mock.patch.object(sources, "_hithink_anomaly", return_value=None), \
+             mock.patch.object(sources, "_hithink_pv", return_value=None), \
+             mock.patch.object(sources, "_hithink_limit_stats", return_value=None):
+            review = sources.analyze_ashare(market=sources._ASHARE_SNAPSHOT)
+        text = next(p["text"] for p in review["points"]
+                    if p["key"] == "valuation")
+        # 中位数纯算术：PE 排序 7.1/9.8/21.4 → 中位 9.8；区间如实；不作高低估结论
+        self.assertIn("篮子 3 只", text)
+        self.assertIn("PE-TTM 中位 9.8", text)
+        self.assertIn("7.1–21.4", text)
+        self.assertIn("PB 中位 1.10", text)
+        self.assertIn("仅指标不作高低估结论", text)
+        # 无 key / 失败 → 缺数文案，维度仍在（标签稳定）
+        self.assertIn("暂缺", sources._compose_ashare_valuation(None))
+        self.assertIn("暂无有效指标",
+                      sources._compose_ashare_valuation(
+                          {"ok": True, "items": [{"thscode": "x"}]}))
+
+    def test_breadth_anomaly_tail_and_dedup(self):
+        an = {"ok": True, "counts": {"大涨": 12, "大跌": 3,
+                                     "快速拉升": 5, "快速下挫": 2}}
+        text = sources._compose_ashare_breadth(
+            {"up_text": "3200", "limit_up": 60, "limit_down": 5}, an=an)
+        self.assertIn("同花顺异动解读：大涨 12 家、大跌 3 家、"
+                      "快速拉升 5 家、快速下挫 2 家", text)
+        # 无 an 尾注不出现（既有口径不变）
+        plain = sources._compose_ashare_breadth(
+            {"up_text": "3200", "limit_up": 60, "limit_down": 5})
+        self.assertNotIn("异动解读", plain)
+        # 失败 / 空计数不渲染
+        self.assertNotIn("异动解读", sources._compose_ashare_breadth(
+            {"up_text": "3200", "limit_up": 60}, an={"ok": False}))
+
+    def test_dragon_tiger_row_in_sector_card(self):
+        from unittest import mock
+        fixture = {"ok": True, "source": "同花顺金融数据", "error": "",
+                   "trade_date": "2026-12-11", "stock_count": 75, "top": [
+            {"name": "多氟多", "net_yi": 17.9, "change_pct": 9.99,
+             "reason": "六氟磷酸锂涨价", "range_days": 1},
+            {"name": "贵州茅台", "net_yi": 5.0, "change_pct": 2.0,
+             "reason": "", "range_days": 3},
+        ]}
+        brief = {"金十数据": [{"title": "半导体板块大涨，算力需求旺盛", "url": ""}]}
+        with mock.patch.object(sources, "_hithink_dragon_tiger", return_value=fixture):
+            out = sources.build_html(brief)
+        self.assertIn("龙虎榜佐证（同花顺 · 2026-12-11）", out)
+        self.assertIn("多氟多 净买 17.9 亿（六氟磷酸锂涨价）", out)
+        self.assertIn("贵州茅台 净买 5.0 亿", out)
+        # 无 key / 失败 → 整行省略
+        with mock.patch.object(sources, "_hithink_dragon_tiger", return_value=None):
+            out2 = sources.build_html(brief)
+        self.assertNotIn("龙虎榜佐证", out2)
 
 
 class AhCardTest(unittest.TestCase):

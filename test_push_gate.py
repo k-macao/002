@@ -120,6 +120,8 @@ class MarketGateTest(unittest.TestCase):
         # 默认一对一推送：载荷不带群组编码。
         self.assertNotIn("topic", payload)
         self.assertIn("章鱼", payload["title"])
+        # 推送标题与 push_brief.PUSH_TITLE 共用常量一致（两条推送链路不跑偏）。
+        self.assertEqual(payload["title"], push_brief.PUSH_TITLE)
         self.assertIn("AI 看盘", payload["content"])  # 看盘板块随简报一同推送
         self.assertIn("AI 板块机会", payload["content"])  # 板块机会清单随简报一同推送
 
