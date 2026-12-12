@@ -44,6 +44,21 @@ class NoKeyTest(unittest.TestCase):
     def test_call_never_raises(self):
         self.assertEqual(hf._call("/api/any")["error"], "no key")
 
+    def test_hot_stocks_no_key(self):
+        result = hf.hot_stocks()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "no key")
+
+    def test_limit_stats_no_key(self):
+        result = hf.limit_stats()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "no key")
+
+    def test_topic_topics_no_key(self):
+        result = hf.topic_topics()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "no key")
+
 
 class EnvelopeAndRetryTest(unittest.TestCase):
     """信封：code==0 才算成功；业务错不重试；4001/5001-5003/网络错指数退避 ≤3。"""
@@ -223,6 +238,130 @@ class PriceVolumeTest(unittest.TestCase):
         self.assertIn("snapshot missing", result["error"])
 
 
+class HotListLimitTopicTest(unittest.TestCase):
+    """热股榜 / 涨停池三连 / 热门专题：参数夹取、解析、partial 标注、子调用失败降级。"""
+
+    def setUp(self):
+        os.environ[hf.API_KEY_ENV] = "test-key"
+        self._saved_get = hf.GET_JSON
+        self._saved_sleep = hf.time.sleep
+        hf.time.sleep = lambda _s: None
+        self.seen = []
+
+    def tearDown(self):
+        hf.GET_JSON = self._saved_get
+        hf.time.sleep = self._saved_sleep
+        os.environ.pop(hf.API_KEY_ENV, None)
+
+    def _router(self, up_items=None, up_total=0, down_total=0, break_total=0,
+                fail_path=None, fail_code=1001):
+        def fake(url, headers=None, params=None):
+            self.seen.append((url, dict(params or {})))
+            if fail_path and fail_path in url:
+                return _envelope(None, code=fail_code, message="boom")
+            if "hot-stock-list" in url:
+                return _envelope({"timestamp": 1, "item": [
+                    {"thscode": "603822.SH", "ticker": "603822", "name": "嘉澳环保",
+                     "rank": 1, "heat": "1941909", "rank_change": None, "rank_trend": "up"},
+                    {"thscode": "000001.SZ", "ticker": "000001", "name": "",
+                     "rank": 2, "heat": "1", "rank_change": 0, "rank_trend": "flat"},
+                ]})
+            if "topic/hot-list" in url:
+                return _envelope({"items": [
+                    {"id": "1", "title": "专题A", "url": "u", "important_flag": 1,
+                     "pinned_flag": 0, "pin_label": "", "propagation_chain": None,
+                     "source_created_at": "2026-12-04 10:00:00"},
+                    {"id": "2", "title": "  ", "url": "u2", "important_flag": 0,
+                     "pinned_flag": 1, "pin_label": "置顶", "propagation_chain": "a->b",
+                     "source_created_at": "2026-12-04 11:00:00"},
+                ]})
+            if "limit-up-pool" in url:
+                return _envelope({"timestamp": 1,
+                                  "pagination": {"total": up_total, "pages": 1,
+                                                 "size": 200, "page": 1},
+                                  "item": list(up_items or [])})
+            if "limit-down-pool" in url:
+                return _envelope({"pagination": {"total": down_total, "pages": 1,
+                                                 "size": 1, "page": 1}, "item": []})
+            if "limit-break-pool" in url:
+                return _envelope({"pagination": {"total": break_total, "pages": 1,
+                                                 "size": 1, "page": 1}, "item": []})
+            return _envelope(None, code=404, message="unknown path")
+        hf.GET_JSON = fake
+
+    def test_hot_stocks_parses_and_clamps(self):
+        self._router()
+        result = hf.hot_stocks(period="weekly", limit=999)
+        self.assertTrue(result["ok"], result.get("error"))
+        _, params = self.seen[0]
+        self.assertEqual(params["period"], "day")     # 非法 period 归一为 day
+        self.assertEqual(params["limit"], 100)        # 夹取上限
+        items = result["items"]
+        self.assertEqual(len(items), 1)               # 空名条目剔除
+        self.assertEqual(items[0]["name"], "嘉澳环保")
+        self.assertEqual(items[0]["heat"], "1941909")  # 上游原始字符串
+        self.assertIsNone(items[0]["rank_change"])
+        self.assertEqual(items[0]["rank_trend"], "up")
+
+    def test_topic_topics_parses_and_clamps(self):
+        self._router()
+        result = hf.topic_topics(limit=0)
+        self.assertTrue(result["ok"], result.get("error"))
+        _, params = self.seen[0]
+        self.assertEqual(params["limit"], 1)          # 夹取下限
+        items = result["items"]
+        self.assertEqual(len(items), 1)               # 空标题剔除
+        self.assertEqual(items[0]["title"], "专题A")
+        self.assertIsNone(items[0]["propagation_chain"])
+        self.assertEqual(items[0]["important_flag"], 1)
+
+    def test_limit_stats_full(self):
+        up_items = [
+            {"continue_day_cnt": 5, "limit_up_reason": "存储芯片"},
+            {"continue_day_cnt": 2, "limit_up_reason": "机器人"},
+            {"continue_day_cnt": 2, "limit_up_reason": "存储芯片"},
+            {"continue_day_cnt": 1, "limit_up_reason": None},
+            {"continue_day_cnt": 1, "limit_up_reason": ""},
+        ]
+        self._router(up_items=up_items, up_total=4, down_total=1, break_total=2)
+        result = hf.limit_stats()
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(result["up"], 4)
+        self.assertEqual(result["down"], 1)
+        self.assertEqual(result["broken"], 2)
+        self.assertEqual(result["max_streak"], 5)
+        self.assertFalse(result["partial"])
+        # 归因：null/空串不计；计数倒序，Top4
+        self.assertEqual(result["reasons"],
+                         [{"reason": "存储芯片", "count": 2},
+                          {"reason": "机器人", "count": 1}])
+        # 三个子端点各打一次
+        urls = [u for u, _ in self.seen]
+        self.assertEqual(len(urls), 3)
+        self.assertTrue(any("limit-up-pool" in u for u in urls))
+        self.assertTrue(any("limit-down-pool" in u for u in urls))
+        self.assertTrue(any("limit-break-pool" in u for u in urls))
+
+    def test_limit_stats_partial_flag(self):
+        up_items = [
+            {"continue_day_cnt": 3, "limit_up_reason": "AI"},
+            {"continue_day_cnt": 2, "limit_up_reason": "AI"},
+        ]
+        self._router(up_items=up_items, up_total=250)
+        result = hf.limit_stats()
+        self.assertTrue(result["ok"], result.get("error"))
+        self.assertEqual(result["up"], 250)           # 计数用服务端 total
+        self.assertTrue(result["partial"])            # 归因/连板仅首页样本
+        self.assertEqual(result["max_streak"], 3)
+
+    def test_limit_stats_subcall_failure_degrades(self):
+        self._router(fail_path="limit-down-pool", fail_code=1001)
+        result = hf.limit_stats()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], 1001)
+        self.assertIn("boom", result["error"])
+
+
 class VerifyAndCliTest(unittest.TestCase):
     """自检与命令行：无 key 时如实报错、退出码非 0，不抛异常。"""
 
@@ -235,7 +374,7 @@ class VerifyAndCliTest(unittest.TestCase):
 
     def test_verify_without_key(self):
         report = hf.verify()
-        self.assertEqual(report["total"], 4)
+        self.assertEqual(report["total"], 7)
         self.assertEqual(report["passed"], 0)      # key 项本身在无 key 时 ok=False
         self.assertFalse(report["checks"][0]["ok"])
 
