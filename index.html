@@ -491,6 +491,18 @@
       </article>
     </section>
 
+    <section class="pixel-section" id="ahSection" data-column="A+H 溢价看板">
+      <div class="pixel-section-head">
+        <div><h2>A+H 溢价看板</h2></div>
+        <span class="ai-pill" id="ahPill">30 对 A+H 双重上市 · 实时折溢价</span>
+      </div>
+      <article class="insight-card" id="ahCard">
+        <p class="quant-summary" id="ahSummary"><mark class="num">30 对</mark> A+H 双重上市公司的现价与折溢价看板：A 价走同花顺批量快照（无 key 退回腾讯行情），H 价走东方财富港股批量行情，汇率取人民币汇率中间价；server.py 可用时从 <code>/api/ah</code> 读取实时结果。</p>
+        <div id="ahTableWrap"></div>
+        <div class="insight-foot" data-meta="1"><span>溢价率 =（A 价 − H 价折 CNY）/ H 价折 CNY × 100%；缺双边行情的对不参与排名（缺数行会标注 A/H 侧缺口）。汇率暂缺时溢价列如实写「—」，不折算、不编汇率。仅作观察，不构成投资建议。实时结果见 <code>/api/ah</code>。</span></div>
+      </article>
+    </section>
+
     <section class="pixel-section" id="heatmapSection">
       <div class="pixel-section-head">
         <div><h2>AI 情绪热力图</h2></div>

@@ -3167,5 +3167,66 @@ class HithinkCoverageTest(unittest.TestCase):
             self.assertIsNone(sources._market_hot())
 
 
+class AhCardTest(unittest.TestCase):
+    """「A+H 溢价看板」卡（ah 参数）：无报告整卡省略、行数据与缺数行渲染、位置在看盘之后。"""
+
+    def _brief(self):
+        return {"金十数据": [{"title": "半导体板块大涨，算力需求旺盛", "url": ""}]}
+
+    def _ah(self):
+        return {
+            "ok": True, "column": "A+H 溢价看板", "as_of": "2026-12-12",
+            "rows": [
+                {"name": "工商银行", "a_code": "601398.SH", "h_code": "01398.HK",
+                 "a": 6.05, "a_pct": 1.2, "h": 5.02, "h_pct": -0.4,
+                 "h_cny": 4.62, "premium": 30.9, "premium_prev": 28.7,
+                 "premium_delta": 2.2},
+                {"name": "中国平安", "a_code": "601318.SH", "h_code": "02318.HK",
+                 "a": 52.1, "a_pct": -0.5, "h": 44.3, "h_pct": 0.3,
+                 "h_cny": None, "premium": None, "premium_prev": None,
+                 "premium_delta": None},
+            ],
+            "stats": {"n": 2, "pairs_total": 30, "missing": 28,
+                      "missing_a": 0, "missing_h": 28, "median": 30.9},
+            "fx": {"rate": 0.92, "label": "港币兑人民币中间价"},
+            "sources": {"a": "同花顺金融数据", "h": "东方财富", "fx": "东方财富汇率"},
+            "missing_names": ["中国银行"],
+            "error": "", "disclaimer": "仅作观察，不构成投资建议。",
+        }
+
+    def test_no_ah_no_card(self):
+        out = sources.build_html(self._brief())
+        self.assertNotIn("A+H 溢价看板", out)
+        # 空行报告同样省略
+        out2 = sources.build_html(self._brief(), ah={"ok": False, "rows": []})
+        self.assertNotIn("A+H 溢价看板", out2)
+
+    def test_card_renders_rows_and_missing(self):
+        out = sources.build_html(self._brief(), ah=self._ah())
+        self.assertIn("A+H 溢价看板", out)
+        self.assertIn("30 对 · 有行情 2", out)
+        self.assertIn("溢价中位 30.9%", out)
+        self.assertIn("汇率 0.92", out)
+        self.assertIn("工商银行", out)
+        self.assertIn("溢价 +30.90%", out)
+        self.assertIn("（+2.20）", out)          # 日变化
+        self.assertIn("中国平安", out)
+        self.assertIn("溢价 —", out)             # 无汇率不编数
+        self.assertIn("缺数", out)
+        self.assertIn("28 对无双边行情", out)
+        self.assertIn("H 侧缺 28", out)
+
+    def test_card_after_kanpan(self):
+        out = sources.build_html(self._brief(), ah=self._ah())
+        self.assertLess(out.index("AI 看盘"), out.index("A+H 溢价看板"))
+
+    def test_fx_missing_shows_placeholder(self):
+        ah = self._ah()
+        ah["fx"] = None
+        out = sources.build_html(self._brief(), ah=ah)
+        self.assertIn("汇率暂缺", out)
+        self.assertNotIn("汇率 0.92", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

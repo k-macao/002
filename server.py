@@ -23,6 +23,7 @@ HUMANIZER_MODE / SKIP_HUMANIZER_CHECK / HUMANIZER_FORCE / HUMANIZER_STRICT 见 h
 DeepSeek Search & Fetch（2026-10-17 新 API，需 DEEPSEEK_API_KEY）：
 GET  /api/big-v（或 /api/bigv）「大 V 分析」结构化 AI 框架推演（政治 / 地缘 / 经济）
 GET  /api/radar 「AI 独立开发雷达」7 模块 + 心法（?format=prompt 取当日 AI 提示词）
+GET  /api/ah 「A+H 溢价看板」30 对 AH 现价与折溢价（模块内 900s 缓存）
      方法来自 github.com/susumr/radar-dashboard；?format=prompt 直接给任意大模型复用。
 GET  /api/deepseek/status 配置自检（不泄漏 Key）
 GET  /api/search?q=...&count=10&need_content=0 全网搜索
@@ -40,6 +41,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs
 from urllib.request import Request, urlopen
 
+import ah_pairs
 import deepseek_search
 import hallmark_deai
 import humanizer_zh
@@ -318,6 +320,17 @@ class Handler(SimpleHTTPRequestHandler):
                 # 提示词复用上面那次采集（缓存 30 分钟），不重复打 19 个源。
                 return self.send_text(HTTPStatus.OK, indie_radar.prompt_today(),
                                       "text/plain; charset=utf-8")
+            return self.send_json(HTTPStatus.OK, report)
+        if path == "/api/ah":
+            # 「A+H 溢价看板」：A 侧同花顺（腾讯兜底）× H 侧东财 × 汇率中间价，
+            # 模块内 900s 缓存；无双边行情时 ok=False 如实返回，页面整段省略。
+            # ?demo=1 用内置示例包（离线预览模板，demo=True 显式标注）。
+            qs = parse_qs(query)
+            demo = (qs.get("demo") or [""])[0].strip().lower() in ("1", "true", "yes", "on")
+            try:
+                report = ah_pairs.demo_report() if demo else ah_pairs.analyze()
+            except Exception as error:
+                return self.send_json(HTTPStatus.OK, {"error": str(error)})
             return self.send_json(HTTPStatus.OK, report)
         if path == "/api/quant":
             # 「AI 量化日报」：五维分析 + 策略信号 + 风险 + 100 字摘要 + 42 个原子动作方案。

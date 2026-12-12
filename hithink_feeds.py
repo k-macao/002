@@ -43,6 +43,11 @@
 端内专用端点（capital-flow / chip-shape / events-search 等 9 个）**不接**：
 API Key 不赋予其调用权限（docs/api/README.md「端内能力说明」）。
 
+2026-12-12 A+H 栏目（docs/ah_pairs.md）新增：
+
+- ``stock_quotes(codes)`` A 股批量快照 ``GET /api/a-share/prices/snapshot``
+  （``thscodes`` 按 10 个一批分块，防未声明的批量上限）→ A+H 看板 A 侧价格。
+
 命令行：``python3 hithink_feeds.py --check [--json]``
 """
 from __future__ import annotations
@@ -310,6 +315,42 @@ def price_volume() -> dict:
     }
 
 
+def stock_quotes(codes) -> dict:
+    """A 股批量行情快照：``{ok, source, quotes, error}``。
+
+    ``GET /api/a-share/prices/snapshot?thscodes=...``；契约未声明批量上限，
+    按 10 个一块分块请求（A+H 目录 30 对 → 3 次调用），任一块失败即整体失败
+    （上层会退回腾讯批量口径，不补零）。quotes = ``{thscode: {last, pct, prev,
+    volume, turnover}}``，数值缺失保持 None。
+    """
+    normalized = [_norm_code(c) for c in (codes or []) if _norm_code(c)]
+    if not normalized:
+        return {"ok": False, "source": SOURCE, "quotes": {}, "error": "no codes"}
+    quotes: dict = {}
+    for start in range(0, len(normalized), 10):
+        chunk = normalized[start:start + 10]
+        result = _call("/api/a-share/prices/snapshot", {"thscodes": ",".join(chunk)})
+        if not result["ok"]:
+            return {"ok": False, "source": SOURCE, "quotes": {},
+                    "error": result["error"], "code": result.get("code")}
+        for row in _items(result.get("data") or {}):
+            if not isinstance(row, dict):
+                continue
+            code = _norm_code(row.get("thscode"))
+            if not code:
+                continue
+            quotes[code] = {
+                "last": _num(row.get("last_price")),
+                "pct": _num(row.get("price_change_ratio_pct")),
+                "prev": _num(row.get("prev_price")),
+                "volume": _num(row.get("volume")),
+                "turnover": _num(row.get("turnover")),
+            }
+    if not quotes:
+        return {"ok": False, "source": SOURCE, "quotes": {}, "error": "empty snapshot"}
+    return {"ok": True, "source": SOURCE, "quotes": quotes, "error": ""}
+
+
 # ---------------------------------------------------------------- 热榜 / 涨停池 / 专题
 def _items(data: dict) -> list:
     """data.item[] → 列表（缺 item / 非列表 → []，不补零）。"""
@@ -483,6 +524,7 @@ def verify() -> dict:
         _probe("热股榜（Top10）", lambda: hot_stocks(limit=10)),
         _probe("涨停池（涨停/跌停/炸板 + 归因）", limit_stats),
         _probe("热门专题（Top5）", lambda: topic_topics(limit=5)),
+        _probe("A 股批量快照（贵州茅台）", lambda: stock_quotes(("600519.SH",))),
     ]
     passed = sum(1 for item in checks if item["ok"])
     return {
