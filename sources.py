@@ -2479,6 +2479,7 @@ def analyze_keyword_heatmap(brief: dict, top_n: int = 40) -> dict:
             "headline": "当日样本中暂无关键词命中（投资主线词库均未命中），热力图等待数据刷新，不做无依据推演。",
             "indicators": _HEATMAP_INDICATORS,
             "new_listings": hk_etf_new_listings(),
+            "market_hot": _market_hot(),
             "note": "热力图基于投资主线词库（AI/光通信/半导体/贵金属/汇率/东盟等）按标题命中统计，零命中时不展示热力。",
         }
 
@@ -2637,6 +2638,7 @@ def analyze_keyword_heatmap(brief: dict, top_n: int = 40) -> dict:
         "headline": headline,
         "indicators": _HEATMAP_INDICATORS,
         "new_listings": hk_etf_new_listings(),
+        "market_hot": _market_hot(),
         "note": "指标口径：热度=提及×(1+ln(跨源+1))归一；情绪=(多-空)/信号；爆发=热度×|情绪|；分歧=1-|情绪|；资金倾向由情绪与热度推断。每个关键词固定给出两个港交所现有 ETF 及对应指数；没有纯主题产品时明确标注代理。多柜台产品同时标注 HKD / CNY / USD 柜台。线索列表（标题/来源/时间/情绪标签）不展示，仅统计信号，不构成投资建议。",
     }
 
@@ -5416,6 +5418,61 @@ def _hithink_pv() -> dict | None:
         return None
 
 
+# 同花顺扩展端点的进程内缓存（900s，与雷达同款）：防页面重复渲染打满 4001 限流。
+# 无 key 时不写缓存——key 是运行期配置，不能被缓存锁死。
+_HITHINK_CACHE: dict = {"stats_at": 0.0, "stats_done": False, "stats": None,
+                        "hot_at": 0.0, "hot_done": False, "hot": None}
+_HITHINK_TTL = 900.0
+
+
+def _hithink_limit_stats() -> dict | None:
+    """同花顺涨停池实测（可选增强）：未配置 key 或接口失败 → None，不阻塞看盘。
+
+    结果（含失败）进程内缓存 900s；无 key 直接返回不进缓存。
+    """
+    global _HITHINK_CACHE
+    try:
+        import hithink_feeds
+        if not hithink_feeds.is_enabled():
+            return None
+        if _HITHINK_CACHE.get("stats_done") and \
+                time.time() - _HITHINK_CACHE.get("stats_at", 0.0) < _HITHINK_TTL:
+            return _HITHINK_CACHE.get("stats")
+        stats = hithink_feeds.limit_stats()
+        result = stats if isinstance(stats, dict) and stats.get("ok") else None
+    except Exception:
+        result = None
+    _HITHINK_CACHE.update({"stats_done": True, "stats": result, "stats_at": time.time()})
+    return result
+
+
+def _market_hot() -> dict | None:
+    """同花顺市场热度（可选增强）：热股榜 Top5 + 热门专题 Top5 → 热力图「市场热度」。
+
+    未配置 key / 两端点都失败 → None（块不渲染，不阻塞）；单边成功只带单边数据。
+    结果（含失败）进程内缓存 900s；无 key 直接返回不进缓存。
+    """
+    global _HITHINK_CACHE
+    try:
+        import hithink_feeds
+        if not hithink_feeds.is_enabled():
+            return None
+        if _HITHINK_CACHE.get("hot_done") and \
+                time.time() - _HITHINK_CACHE.get("hot_at", 0.0) < _HITHINK_TTL:
+            return _HITHINK_CACHE.get("hot")
+        stocks = hithink_feeds.hot_stocks(limit=5)
+        topics = hithink_feeds.topic_topics(limit=5)
+        stock_list = stocks.get("items") if isinstance(stocks, dict) and stocks.get("ok") else []
+        topic_list = topics.get("items") if isinstance(topics, dict) and topics.get("ok") else []
+        result = ({"stocks": stock_list, "topics": topic_list,
+                   "source": hithink_feeds.SOURCE}
+                  if (stock_list or topic_list) else None)
+    except Exception:
+        result = None
+    _HITHINK_CACHE.update({"hot_done": True, "hot": result, "hot_at": time.time()})
+    return result
+
+
 def _pv_note(pv: dict | None) -> str:
     """同花顺量比注记：量比（两市成交额 / 5 日均额）→ 「（同花顺量比 1.28，较 5 日均额放量 28%）」。"""
     if not pv or not pv.get("ok"):
@@ -5455,8 +5512,13 @@ def _compose_ashare_turnover(turnover: dict | None, price_pct=None, pv: dict | N
     return text + "。"
 
 
-def _compose_ashare_breadth(breadth: dict | None) -> str:
-    """维度 ③ 涨跌家数与涨跌停：市场广度 + 连板梯队 + 情绪温度。"""
+def _compose_ashare_breadth(breadth: dict | None, ls: dict | None = None) -> str:
+    """维度 ③ 涨跌家数与涨跌停：市场广度 + 连板梯队 + 情绪温度。
+
+    ``ls`` = 同花顺涨停池实测（可选，见 docs/hithink_coverage.md）：
+    东财口径缺涨停计数时用实测值兜底（标注「同花顺实测」）；可用时在句尾
+    追加「最高连板 + 涨停归因 Top3」（首页样本超出 200 条时标「首页样本」）。
+    """
     b = breadth or {}
     parts = []
     if b.get("up_text"):
@@ -5469,15 +5531,37 @@ def _compose_ashare_breadth(breadth: dict | None) -> str:
         parts.append(f"炸板 {b['broken']} 家、封板率 {b['seal_rate'] or '—'}")
     if b.get("ladder"):
         parts.append(f"连板高度：{b['ladder']}")
+    if not parts and isinstance(ls, dict) and isinstance(ls.get("up"), int):
+        # 东财广度缺数 → 同花顺涨停池实测兜底（计数 = pagination.total）
+        parts.append(f"涨停 {ls['up']} 家（同花顺实测）")
+        if isinstance(ls.get("down"), int):
+            parts.append(f"跌停 {ls['down']} 家")
+        if isinstance(ls.get("broken"), int):
+            parts.append(f"炸板 {ls['broken']} 家")
     if not parts:
         return "涨跌家数盘后口径暂缺，以涨停/跌停与指数方向综合判断。"
     text = "、".join(parts)
     lu, ld = b.get("limit_up"), b.get("limit_down")
+    if not (isinstance(lu, int) and isinstance(ld, int)) and isinstance(ls, dict):
+        lu, ld = ls.get("up"), ls.get("down")
     if isinstance(lu, int) and isinstance(ld, int):
         if lu > ld * 3:
             text += "，赚钱效应与短线情绪偏暖"
         elif ld > lu:
             text += "，亏钱效应显现、情绪偏弱"
+    if isinstance(ls, dict) and ls.get("ok"):
+        tail = []
+        if isinstance(ls.get("max_streak"), int) and ls["max_streak"] > 0:
+            tail.append(f"最高 {ls['max_streak']} 连板")
+        top_reasons = (ls.get("reasons") or [])[:3]
+        if top_reasons:
+            tail.append("归因 " + "、".join(
+                f"{str(r.get('reason') or '')} ×{r.get('count')}"
+                for r in top_reasons if r.get("reason")))
+        if tail:
+            text += "；同花顺涨停池：" + "、".join(tail)
+            if ls.get("partial"):
+                text += "（首页样本）"
     return text + "。"
 
 
@@ -5619,13 +5703,14 @@ def analyze_ashare(market: dict | None = None) -> dict:
     bias = _ashare_bias(market)
     price_pct = _market_price_pct(market)
     pv = _hithink_pv()          # 同花顺量价实测（可选；无 key / 失败 → None）
+    ls = _hithink_limit_stats()  # 同花顺涨停池实测（可选；无 key / 失败 → None）
     points = [
         {"key": "indices", "label": "三大指数",
          "text": _compose_ashare_indices(market.get("indices") or [])},
         {"key": "turnover", "label": "两市成交额",
          "text": _compose_ashare_turnover(market.get("turnover"), price_pct=price_pct, pv=pv)},
         {"key": "breadth", "label": "涨跌家数与涨跌停",
-         "text": _compose_ashare_breadth(market.get("breadth"))},
+         "text": _compose_ashare_breadth(market.get("breadth"), ls=ls)},
         {"key": "sectors", "label": "领涨 / 领跌板块",
          "text": _compose_ashare_sectors(market)},
         {"key": "funds", "label": "主力资金与北向资金",
@@ -6230,6 +6315,32 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             cls = "tag-w"
         return f'<span class="{cls}">{_esc(text)}</span>'
 
+    def _hot_block(hm: dict, lvl: int, ink: str = "#111") -> str:
+        """「市场热度（同花顺热榜）」一行：热股 Top5（↑↓ 趋势）+ 专题 Top3。
+
+        level 0（摘要版）不渲染（容量口径）；无 market_hot（无 key / 接口失败）→ ""。
+        """
+        market_hot = (hm or {}).get("market_hot") or {}
+        stocks = market_hot.get("stocks") or []
+        topics = market_hot.get("topics") or []
+        if lvl < 1 or not (stocks or topics):
+            return ""
+        bits = []
+        if stocks:
+            names = []
+            for stock in stocks[:5]:
+                arrow = {"up": "↑", "down": "↓"}.get(stock.get("rank_trend"), "")
+                names.append(_esc(stock.get("name") or "") + arrow)
+            bits.append("热股 " + "、".join(names))
+        if topics:
+            bits.append("专题 " + "、".join(
+                _esc(_trunc(str(topic.get("title") or ""), 26)) for topic in topics[:3]))
+        return (
+            f'<div style="margin-top:6px;color:{ink};font-size:11px;">'
+            f'<span class="tag">市场热度</span> {" · ".join(bits)}'
+            f'<span class="sub">（同花顺热榜）</span></div>'
+        )
+
     def _render_heatmap(level: int) -> str:
         if not heatmap or not (heatmap.get("keywords") or []):
             headline_hm = _esc(heatmap.get("headline") or "当日样本中暂无关键词命中，热力图等待数据刷新。")
@@ -6237,6 +6348,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'<div class="card"><div class="hdr"><span class="tag">AI 情绪热力图</span>'
                 f'<span class="sub">关键词级线索 · 投资级指标</span></div>'
                 f'<div class="txt">{headline_hm}</div>'
+                f'{_hot_block(heatmap, level)}'
                 f'<div class="ftr">每个格子=一个投资关键词，热度=提及×(1+ln(跨源+1))归一；情绪=(多-空)/信号；爆发=热度×|情绪|。仅统计信号，不作为投资依据。</div></div>'
             )
         headline_hm = _esc(heatmap.get("headline") or "")
@@ -6356,6 +6468,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 parts.append(f'<span class="tag-d">承压</span> {"、".join(_esc(k.get("keyword") or "") for k in press[:2])}')
             if parts:
                 top_html = f'<div style="margin-top:6px;color:{ink};font-size:11px;">{"　".join(parts)}</div>'
+        hot_html = _hot_block(heatmap, level, ink=ink)
         # 本版新纳入的 8 只港交所 ETF（含多柜台），让读者在热力图头部直接看到产品池。
         new_items = heatmap.get("new_listings") or []
         new_html = ""
@@ -6396,6 +6509,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<span class="sub">{total_hit} 词命中{num_text} · {"跨源≥4为确认信号，1-2源为噪音" if level>=1 else ""}</span></div>'
             f'{new_html}'
             f'{top_html}'
+            f'{hot_html}'
             f'{ev_html}'
             f'<table class="tbl" style="margin-top:6px;">{"".join(rows)}</table>'
             f'<table class="tbl-sub" style="margin-top:8px;">'

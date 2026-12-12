@@ -3043,5 +3043,129 @@ class QualityMetricsTests(unittest.TestCase):
                 self.assertTrue(ev.get("source"))
 
 
+class HithinkCoverageTest(unittest.TestCase):
+    """同花顺数据覆盖审查落地（docs/hithink_coverage.md）：
+    看盘维度③ 涨停池尾注与兜底、热力图「市场热度」渲染与无 key 降级。"""
+
+    def setUp(self):
+        # 清同花顺扩展缓存：夹具结果不能跨用例串味（与雷达缓存同款的隔离手法）
+        sources._HITHINK_CACHE.update(
+            {"stats_at": 0.0, "stats_done": False, "stats": None,
+             "hot_at": 0.0, "hot_done": False, "hot": None})
+
+    def tearDown(self):
+        sources._HITHINK_CACHE.update(
+            {"stats_at": 0.0, "stats_done": False, "stats": None,
+             "hot_at": 0.0, "hot_done": False, "hot": None})
+
+    # ---------- 看盘 breadth × limit_stats ----------
+    def test_breadth_tail_with_limit_stats(self):
+        ls = {"ok": True, "up": 62, "down": 5, "broken": 12, "max_streak": 5,
+              "reasons": [{"reason": "存储芯片", "count": 12},
+                          {"reason": "机器人", "count": 9}],
+              "partial": False}
+        text = sources._compose_ashare_breadth(
+            {"up_text": "3200", "limit_up": 60, "limit_down": 5}, ls=ls)
+        self.assertIn("涨停 60 家", text)             # 东财口径优先
+        self.assertIn("同花顺涨停池：最高 5 连板", text)
+        self.assertIn("存储芯片 ×12", text)
+        self.assertNotIn("首页样本", text)
+
+    def test_breadth_fallback_when_eastmoney_missing(self):
+        ls = {"ok": True, "up": 62, "down": 5, "broken": 12, "max_streak": 4,
+              "reasons": [{"reason": "AI", "count": 3}], "partial": True}
+        text = sources._compose_ashare_breadth(None, ls=ls)
+        self.assertIn("涨停 62 家（同花顺实测）", text)   # 实测兜底带来源标注
+        self.assertIn("跌停 5 家", text)
+        self.assertIn("首页样本", text)                 # partial 如实标注
+
+    def test_breadth_unchanged_without_limit_stats(self):
+        text = sources._compose_ashare_breadth(
+            {"up_text": "3200", "limit_up": 60, "limit_down": 5})
+        self.assertNotIn("同花顺", text)
+        self.assertIn("涨停 60 家", text)
+        # 无 ls 时缺数文案与既有口径一致
+        self.assertEqual(sources._compose_ashare_breadth(None),
+                         "涨跌家数盘后口径暂缺，以涨停/跌停与指数方向综合判断。")
+
+    # ---------- 热力图 market_hot ----------
+    def _brief(self):
+        return {"金十数据": [
+            {"title": "半导体板块大涨 5%，多股涨停", "url": ""},
+            {"title": "机器人概念继续活跃，板块掀涨停潮", "url": ""},
+        ]}
+
+    def _hot_fixture(self):
+        return {"stocks": [{"thscode": "603822.SH", "ticker": "603822",
+                            "name": "嘉澳环保", "rank": 1, "heat": "1941909",
+                            "rank_change": 7, "rank_trend": "up"}],
+                "topics": [{"id": "5093", "title": "MiniMax M4 发布：显存压力转给SSD",
+                            "url": "https://news.10jqka.com.cn/x",
+                            "important_flag": 1, "pinned_flag": 1,
+                            "pin_label": "", "propagation_chain": None,
+                            "source_created_at": "2026-12-04 10:43:34"}],
+                "source": "同花顺金融数据"}
+
+    def test_market_hot_none_without_key(self):
+        saved = os.environ.pop("HITHINK_FINANCE_API_KEY", None)
+        try:
+            self.assertIsNone(sources.analyze_keyword_heatmap(self._brief())["market_hot"])
+        finally:
+            if saved is not None:
+                os.environ["HITHINK_FINANCE_API_KEY"] = saved
+        out = sources.build_html(self._brief())
+        self.assertNotIn("市场热度", out)              # 无 key 不渲染
+
+    def test_market_hot_render_with_fixtures(self):
+        import hithink_feeds
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"HITHINK_FINANCE_API_KEY": "k"}), \
+             mock.patch.object(hithink_feeds, "hot_stocks",
+                               return_value={"ok": True, "source": "同花顺金融数据",
+                                             "items": self._hot_fixture()["stocks"],
+                                             "error": ""}), \
+             mock.patch.object(hithink_feeds, "topic_topics",
+                               return_value={"ok": True, "source": "同花顺金融数据",
+                                             "items": self._hot_fixture()["topics"],
+                                             "error": ""}), \
+             mock.patch.object(sources, "_hithink_pv", return_value=None), \
+             mock.patch.object(sources, "_hithink_limit_stats", return_value=None):
+            heatmap = sources.analyze_keyword_heatmap(self._brief())
+            out = sources.build_html(self._brief())
+        mh = heatmap["market_hot"]
+        self.assertEqual(len(mh["stocks"]), 1)
+        self.assertEqual(len(mh["topics"]), 1)
+        self.assertIn("市场热度", out)
+        self.assertIn("嘉澳环保↑", out)                # 趋势箭头
+        self.assertIn("（同花顺热榜）", out)
+        self.assertIn("MiniMax M4", out)
+
+    def test_market_hot_single_side_ok(self):
+        import hithink_feeds
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"HITHINK_FINANCE_API_KEY": "k"}), \
+             mock.patch.object(hithink_feeds, "hot_stocks",
+                               return_value={"ok": False, "source": "同花顺金融数据",
+                                             "items": [], "error": "boom"}), \
+             mock.patch.object(hithink_feeds, "topic_topics",
+                               return_value={"ok": True, "source": "同花顺金融数据",
+                                             "items": self._hot_fixture()["topics"],
+                                             "error": ""}):
+            mh = sources._market_hot()
+        self.assertIsNotNone(mh)                       # 单边成功也返回
+        self.assertEqual(mh["stocks"], [])
+        self.assertEqual(len(mh["topics"]), 1)
+
+    def test_market_hot_both_fail_none(self):
+        import hithink_feeds
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"HITHINK_FINANCE_API_KEY": "k"}), \
+             mock.patch.object(hithink_feeds, "hot_stocks",
+                               return_value={"ok": False, "error": "x"}), \
+             mock.patch.object(hithink_feeds, "topic_topics",
+                               return_value={"ok": False, "error": "y"}):
+            self.assertIsNone(sources._market_hot())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

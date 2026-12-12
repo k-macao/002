@@ -102,6 +102,6 @@ PUSHPLUS_TOKEN=xxx python3 push_brief.py
 - `HUMANIZER_STRICT=1`：清理后仍有 `strong` 强信号命中就拦截推送（退出码 6 / HTTP 422）；默认关闭。
 - `QUANT_HOLIDAYS=2026-02-16,2026-02-17,...`：**量化日报的休市日历**。交易日判定只用「周末 + 固定公历休市日（1/1、5/1-5/3、10/1-10/7）」，春节 / 清明 / 端午 / 中秋这类农历假期不猜，用这个变量（或 `quant_daily.py --holidays`）补进来；非交易日跑日报会输出「今日非交易日，无日报」并以退出码 3 结束。
 - `DEEPSEEK_API_KEY=sk-...`：**全部搜索切换到 DeepSeek Search API**（2026-10-17 开放自研搜索，`POST /v1/tools/search`，$0.75/千次成功请求、空结果免费、5 QPS）。仓库里原先经 Google News RSS 检索的 11 个源（10 个财经社区 + Reuters）与「Google news 中文」在配置后优先用 DeepSeek（`site: / lang: / after:` 算子），未配置 / 失败 / 空结果自动回退原 RSS 通道；页面底部新增「全网搜索」卡片（`GET /api/search`），另有 `GET /api/deepseek/status` 自检与 `GET|POST /api/fetch` 单页抓取（Fetch API）。GitHub Actions 加同名 Secret 即启用。配套变量：`DEEPSEEK_SEARCH_ENABLED=0`（显式禁用）、`DEEPSEEK_API_BASE_URL`（覆盖端点地址）、`DEEPSEEK_NEWS_QUERY`（覆盖中文新闻源检索词）。接入细节与成本口径见 `docs/deepseek_search.md`。
-- `HITHINK_FINANCE_API_KEY=...`：**同花顺金融数据（fuyao.aicubes.cn）**——指数快照 / 日K / 量价四象限（AI 看盘维度②与量化日报策略区的量比实测），以及推送卡片「指标实测」的 10 指标 × 4 指数日K 输入。鉴权走 Header `X-api-key`；无 key 时量价退回成交额环比口径、指标实测整卡省略，均不阻塞。自检 `python3 hithink_feeds.py --check`，指标口径见 `docs/indicator_lab.md`。
+- `HITHINK_FINANCE_API_KEY=...`：**同花顺金融数据（fuyao.aicubes.cn）**——指数快照 / 日K / 量价四象限（AI 看盘维度②与量化日报策略区的量比实测），以及推送卡片「指标实测」的 10 指标 × 4 指数日K 输入。鉴权走 Header `X-api-key`；无 key 时量价退回成交额环比口径、指标实测整卡省略，均不阻塞。自检 `python3 hithink_feeds.py --check`，指标口径见 `docs/indicator_lab.md`。2026-12-12 起扩展三个公开端点：热股榜 + 热门专题 → 热力图「市场热度」块，涨停池三连 → 看盘维度③ 涨停归因尾注（东财缺数时实测兜底），结果进程内缓存 900s；端内专用端点（主力资金/筹码/新概念等 9 个）不接（key 无权限）。覆盖审查与逐栏目结论见 `docs/hithink_coverage.md`。
 
 数据仅供参考，不构成投资建议。

@@ -30,6 +30,19 @@
   → 四象限 ``classify_pv()``（量价齐升 / 缩量上涨 / 放量下跌 / 缩量下跌…）。
 - AI 看盘维度 ② 与量化日报策略区都读它；无 key 时用成交额环比代理，不阻塞。
 
+2026-12-12 栏目数据覆盖审查（docs/hithink_coverage.md）后新增三个公开端点：
+
+- ``hot_stocks()`` 热股榜 ``GET /api/a-share/special-data/hot-stock-list``
+  → 情绪热力图「市场热度」的个股注意力维度（热度值保留上游原始字符串）。
+- ``limit_stats()`` 涨停池三连 ``limit-up-pool / limit-down-pool / limit-break-pool``
+  → AI 看盘维度 ③ 的涨停归因与最高连板（计数以 pagination.total 为准，
+  归因/连板取首页 ≤200 条，超出时 ``partial=True`` 如实标注）。
+- ``topic_topics()`` 热门深度专题 ``GET /api/news/topic/hot-list``
+  → 情绪热力图的题材热度与传播链（``propagation_chain``）。
+
+端内专用端点（capital-flow / chip-shape / events-search 等 9 个）**不接**：
+API Key 不赋予其调用权限（docs/api/README.md「端内能力说明」）。
+
 命令行：``python3 hithink_feeds.py --check [--json]``
 """
 from __future__ import annotations
@@ -297,6 +310,149 @@ def price_volume() -> dict:
     }
 
 
+# ---------------------------------------------------------------- 热榜 / 涨停池 / 专题
+def _items(data: dict) -> list:
+    """data.item[] → 列表（缺 item / 非列表 → []，不补零）。"""
+    value = (data or {}).get("item")
+    return value if isinstance(value, list) else []
+
+
+def _clamp(value, low: int, high: int, default: int) -> int:
+    """整数参数夹取到 [low, high]；非法值用 default（防 1002/1003 参数错）。"""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, number))
+
+
+def hot_stocks(period: str = "day", limit: int = 10) -> dict:
+    """同花顺热股榜：``{ok, source, items, error}``。
+
+    ``GET /api/a-share/special-data/hot-stock-list``；``period`` 只认
+    ``day``（24 小时级）/ ``hour``（小时级），其余归一为 ``day``；
+    ``limit`` 夹取 1..100。items 字段：thscode / ticker / name / rank /
+    heat（上游原始字符串）/ rank_change（可 None）/ rank_trend。
+    """
+    period = period if period in ("day", "hour") else "day"
+    limit = _clamp(limit, 1, 100, 30)
+    result = _call("/api/a-share/special-data/hot-stock-list",
+                   {"period": period, "limit": limit})
+    if not result["ok"]:
+        return {"ok": False, "source": SOURCE, "items": [],
+                "error": result["error"], "code": result.get("code")}
+    items = []
+    for row in _items(result.get("data") or {}):
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").strip()
+        if not name:
+            continue
+        items.append({
+            "thscode": str(row.get("thscode") or ""),
+            "ticker": str(row.get("ticker") or ""),
+            "name": name,
+            "rank": row.get("rank"),
+            "heat": str(row.get("heat") or ""),
+            "rank_change": row.get("rank_change"),
+            "rank_trend": str(row.get("rank_trend") or "unknown"),
+        })
+    return {"ok": True, "source": SOURCE, "items": items, "error": ""}
+
+
+def limit_stats() -> dict:
+    """涨停池三连：``{ok, source, up, down, broken, max_streak, reasons, partial, error}``。
+
+    - 计数（up/down/broken）取各池 ``pagination.total``（服务端总数，精确）。
+    - 涨停池按 ``continue_day_cnt`` 倒序取首页 ≤200 条，用于最高连板与
+      涨停原因归因（``limit_up_reason`` 为 null 的不计）；``total > len(item)``
+      时 ``partial=True``——归因与连板基于首页样本，如实标注。
+    - 任一子请求失败 → ``ok: False``（上层降级，不补零）。
+    """
+    up_result = _call("/api/a-share/special-data/limit-up-pool",
+                      {"page": 1, "size": 200,
+                       "sort_field": "continue_day_cnt", "sort_dir": "desc"})
+    if not up_result["ok"]:
+        return {"ok": False, "source": SOURCE, "error": up_result["error"],
+                "code": up_result.get("code")}
+    down_result = _call("/api/a-share/special-data/limit-down-pool",
+                        {"page": 1, "size": 1})
+    if not down_result["ok"]:
+        return {"ok": False, "source": SOURCE, "error": down_result["error"],
+                "code": down_result.get("code")}
+    break_result = _call("/api/a-share/special-data/limit-break-pool",
+                         {"page": 1, "size": 1})
+    if not break_result["ok"]:
+        return {"ok": False, "source": SOURCE, "error": break_result["error"],
+                "code": break_result.get("code")}
+
+    def _total(payload: dict) -> int | None:
+        pagination = (payload or {}).get("pagination") or {}
+        total = _num(pagination.get("total"))
+        return int(total) if total is not None else None
+
+    up_data = up_result.get("data") or {}
+    up_total = _total(up_data)
+    up_items = [row for row in _items(up_data) if isinstance(row, dict)]
+
+    max_streak = 0
+    reason_counts: dict[str, int] = {}
+    for row in up_items:
+        streak = _num(row.get("continue_day_cnt"))
+        if streak is not None and streak > max_streak:
+            max_streak = int(streak)
+        reason = str(row.get("limit_up_reason") or "").strip()
+        if reason:
+            reason_counts[reason] = reason_counts.get(reason, 0) + 1
+    reasons = [{"reason": reason, "count": count}
+               for reason, count in sorted(
+                   reason_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:4]]
+
+    down_total = _total(down_result.get("data") or {})
+    break_total = _total(break_result.get("data") or {})
+    return {
+        "ok": True, "source": SOURCE, "error": "",
+        "up": up_total, "down": down_total, "broken": break_total,
+        "max_streak": max_streak, "reasons": reasons,
+        "partial": bool(up_total is not None and up_total > len(up_items)),
+    }
+
+
+def topic_topics(limit: int = 10) -> dict:
+    """热门深度专题：``{ok, source, items, error}``。
+
+    ``GET /api/news/topic/hot-list``；``limit`` 夹取 1..10（契约上限）。
+    items 字段：id / title / url / important_flag / pinned_flag / pin_label /
+    propagation_chain（题材传播链，可 None）/ source_created_at。
+    """
+    limit = _clamp(limit, 1, 10, 10)
+    result = _call("/api/news/topic/hot-list", {"limit": limit})
+    if not result["ok"]:
+        return {"ok": False, "source": SOURCE, "items": [],
+                "error": result["error"], "code": result.get("code")}
+    items = []
+    # 契约注意：topic/hot-list 的列表键是 data.items（复数），其余端点为 data.item
+    data = result.get("data") or {}
+    rows = data.get("items") if isinstance(data.get("items"), list) else _items(data)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        title = str(row.get("title") or "").strip()
+        if not title:
+            continue
+        items.append({
+            "id": str(row.get("id") or ""),
+            "title": title,
+            "url": str(row.get("url") or ""),
+            "important_flag": row.get("important_flag"),
+            "pinned_flag": row.get("pinned_flag"),
+            "pin_label": str(row.get("pin_label") or ""),
+            "propagation_chain": row.get("propagation_chain"),
+            "source_created_at": str(row.get("source_created_at") or ""),
+        })
+    return {"ok": True, "source": SOURCE, "items": items, "error": ""}
+
+
 # ---------------------------------------------------------------- 自检
 def _probe(name: str, fn) -> dict:
     """跑一项并计时：不写死期望值，接口改字段这里立刻显示错误原文。"""
@@ -310,7 +466,9 @@ def _probe(name: str, fn) -> dict:
     return {"name": name, "ok": ok, "error": error,
             "elapsed_ms": round((time.perf_counter() - start) * 1000),
             "detail": {k: v for k, v in (result or {}).items()
-                       if k in ("signal", "label", "vol_ratio", "price_pct", "quotes") or k == "bars" and ok}}
+                       if k in ("signal", "label", "vol_ratio", "price_pct", "quotes",
+                     "up", "down", "broken", "max_streak", "partial")
+            or k in ("items", "reasons") and ok}}
 
 
 def verify() -> dict:
@@ -322,6 +480,9 @@ def verify() -> dict:
         _probe("指数快照（上证 + 深成）", index_snapshot),
         _probe("上证指数日 K", lambda: index_klines("000001.SH", 12)),
         _probe("两市量价（价 × 量四象限）", price_volume),
+        _probe("热股榜（Top10）", lambda: hot_stocks(limit=10)),
+        _probe("涨停池（涨停/跌停/炸板 + 归因）", limit_stats),
+        _probe("热门专题（Top5）", lambda: topic_topics(limit=5)),
     ]
     passed = sum(1 for item in checks if item["ok"])
     return {
