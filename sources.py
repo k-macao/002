@@ -6147,6 +6147,7 @@ def build_html(
     review_line: str | None = None,
     indicator: dict | None = None,
     ah: dict | None = None,
+    jin10: dict | None = None,
 ) -> str:
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
 
@@ -6156,6 +6157,8 @@ def build_html(
     ``now`` 保留在接口中以兼容现有调用，但报告标题不展示推送时间。
     ``ah`` 为「A+H 溢价看板」报告（ah_pairs.analyze()）；None 或无行时整卡省略，
     离线与容量测试路径不受影响（推送由 push_brief 预先算好传入）。
+    ``jin10`` 为「金十快讯」独立栏目报告（jin10_feeds.flash_report()）；None 或
+    ok=False 或无条目时整卡省略（推送由 push_brief 预先算好传入）。
     ``review`` 为 A 股看盘结果；缺省时自动调用 analyze_ashare()（实时采集 → 快照兜底）。
     ``hk_review`` / ``us_review`` 为港股、美股看盘结果；缺省时分别调用 analyze_hk() / analyze_us()。
     2026-10-28 起「AI 政策研报」整栏下线（思维导图 / LSTM × Prophet / 结构化研报），
@@ -6520,6 +6523,48 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'　A 价 {sources_map.get("a") or "暂缺"} · H 价 {sources_map.get("h") or "暂缺"}'
             f'　实时结果见 <code>/api/ah</code></div></div>'
         )
+
+    def _render_jin10(level: int) -> str:
+        """「金十快讯」独立栏目卡（jin10_feeds.flash_report，2026-12-13）。
+
+        无报告 / ok=False / 无条目 → ""（整卡省略）；行数随容量档 3/6/10 收敛；
+        链接只用条目自带 url（缺 url 纯文本，绝不编造）；★ 与来源仅在条目
+        自带 important / source 字段时出现（MCP 侧无该字段则不标）。
+        """
+        if not isinstance(jin10, dict) or not jin10.get("ok") \
+                or not (jin10.get("items") or []):
+            return ""
+        items = jin10["items"]
+        limit = 3 if level <= 0 else (6 if level == 1 else 10)
+        via_label = {"mcp": "金十 MCP", "newest": "公开快讯"}.get(
+            str(jin10.get("via") or ""), "金十数据")
+        sub_bits = [f'{jin10.get("n") or len(items)} 条']
+        as_of = str(jin10.get("as_of") or "")
+        if len(as_of) >= 16:
+            sub_bits.append(f"截至 {as_of[11:16]}")
+        sub_bits.append(f"来源 {via_label}")
+        row_html = []
+        for entry in items[:limit]:
+            content = _trunc(str(entry.get("content") or ""), 88)
+            if not content:
+                continue
+            stamp = str(entry.get("time") or "")
+            hhmm = stamp[11:16] if len(stamp) >= 16 else stamp
+            star = "<b>★</b> " if entry.get("important") else ""
+            url = str(entry.get("url") or "").strip()
+            body = (f'<a href="{_esc(url)}" target="_blank" '
+                    f'rel="noopener noreferrer">{_esc(content)}</a>') if url \
+                else _esc(content)
+            src_bit = (f' <span style="color:{muted};font-size:10px;">'
+                       f'{_esc(str(entry.get("source")))}</span>') \
+                if entry.get("source") else ""
+            row_html.append(
+                f'<div class="ev">{star}<b>{_esc(hhmm)}</b> {body}{src_bit}</div>')
+        if not row_html:
+            return ""
+        return (f'<div class="card"><div class="hdr"><span class="tag">金十快讯</span>'
+                f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
+                f'{"".join(row_html)}</div>')
 
     def _render_heatmap(level: int) -> str:
         if not heatmap or not (heatmap.get("keywords") or []):
@@ -7239,6 +7284,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + _brief_card(deep_level)
             + kanpan_card
             + _render_ah(deep_level)
+            + _render_jin10(deep_level)
             + heatmap_card
             + _policy_card(tight=deep_level < 2)
             + policy_deep_cards

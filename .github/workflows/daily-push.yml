@@ -55,4 +55,7 @@ jobs:
           # SKIP_HUMANIZER_CHECK: "1"
           # 同花顺金融数据（可选）：配置后 AI 看盘量价维度附量比实测；未配置自动退回成交额环比口径。
           HITHINK_FINANCE_API_KEY: ${{ secrets.HITHINK_FINANCE_API_KEY }}
+          # 金十数据独立栏目（可选）：配置后「金十快讯」卡走金十 MCP 开放平台；
+          # 未配置自动退回公开最新快讯（flash_newest.js），推送不受影响。见 docs/jin10_column.md
+          J10_TOKEN: ${{ secrets.j10_token }}
         run: python push_brief.py

@@ -3244,6 +3244,93 @@ class HithinkCoverageTest(unittest.TestCase):
         self.assertNotIn("龙虎榜佐证", out2)
 
 
+class Jin10CardTest(unittest.TestCase):
+    """「金十快讯」独立栏目卡（jin10 参数）：无报告省略、行数据/链接/档位收敛、位置。"""
+
+    def _brief(self):
+        return {"金十数据": [{"title": "半导体板块大涨", "url": ""}]}
+
+    def _jin10(self, **over):
+        report = {
+            "ok": True, "source": "金十数据", "via": "mcp", "n": 3,
+            "has_more": True, "as_of": "2026-12-13T14:21:23+08:00", "error": "",
+            "items": [
+                {"time": "2026-12-13T14:21:23+08:00",
+                 "content": "【中国铁建电池包批量下线】金十数据12月13日讯，测试正文内容。",
+                 "url": "https://flash.jin10.com/detail/20261213142123490800",
+                 "important": 1, "source": "人民财讯"},
+                {"time": "2026-12-13 14:06:50", "content": "第二条快讯", "url": ""},
+                {"time": "2026-12-13T13:58:38+08:00", "content": "第三条快讯",
+                 "url": "https://flash.jin10.com/detail/3"},
+            ],
+        }
+        report.update(over)
+        return report
+
+    def test_no_report_omitted(self):
+        out = sources.build_html(self._brief(), jin10=None, max_length=100000)
+        self.assertNotIn('<span class="tag">金十快讯</span>', out)
+        out = sources.build_html(self._brief(), jin10={"ok": False, "items": []},
+                                 max_length=100000)
+        self.assertNotIn('<span class="tag">金十快讯</span>', out)
+
+    def test_rows_links_and_header(self):
+        out = sources.build_html(self._brief(), jin10=self._jin10(),
+                                 max_length=100000)
+        self.assertIn('<span class="tag">金十快讯</span>', out)
+        self.assertIn("3 条", out)
+        self.assertIn("截至 14:21", out)
+        self.assertIn("来源 金十 MCP", out)
+        # 链接只来自条目 url；★ / 来源仅在自带字段时出现
+        self.assertIn('href="https://flash.jin10.com/detail/20261213142123490800"', out)
+        self.assertIn("<b>★</b>", out)
+        self.assertIn("人民财讯", out)
+        # 无 url 条目纯文本，不造链接
+        self.assertNotIn('href=""', out)
+        self.assertIn("第二条快讯", out)
+
+    def test_fallback_via_label_and_no_star(self):
+        items = [{"time": "2026-12-13 14:21:23", "content": "公开快讯条",
+                  "url": "https://flash.jin10.com/detail/9"}]
+        out = sources.build_html(self._brief(),
+                                 jin10=self._jin10(via="newest", items=items, n=1),
+                                 max_length=100000)
+        self.assertIn("来源 公开快讯", out)
+        self.assertNotIn("<b>★</b>", out)
+
+    def test_position_between_ah_and_heatmap(self):
+        out = sources.build_html(self._brief(), jin10=self._jin10(),
+                                 max_length=100000)
+        j_pos = out.index('<span class="tag">金十快讯</span>')
+        h_pos = out.index('<span class="tag">AI 情绪热力图</span>')
+        self.assertLess(j_pos, h_pos)                 # 金十快讯在热力图之前
+
+    @staticmethod
+    def _jin10_seg(text: str) -> str:
+        """只取金十快讯卡片段（.ev 行样式被其他卡共用，不能全文计数）。"""
+        start = text.index('<span class="tag">金十快讯</span>')
+        marker = '<span class="tag">AI 情绪热力图</span>'
+        end = text.index(marker, start) if marker in text[start:] else len(text)
+        return text[start:end]
+
+    def test_level_row_cap(self):
+        # 容量档收敛：全文档最多 10 行（12 条夹具验证封顶）
+        items = [{"time": "2026-12-13T14:00:00+08:00",
+                  "content": f"快讯{i}", "url": ""} for i in range(12)]
+        out = sources.build_html(self._brief(),
+                                 jin10=self._jin10(items=items, n=12),
+                                 max_length=100000)
+        seg = self._jin10_seg(out)
+        self.assertEqual(seg.count('<div class="ev">'), 10)
+        self.assertIn("快讯9", seg)
+        self.assertNotIn("快讯10", seg)               # 第 11 条起不渲染
+        # 摘要档（容量极小）收敛到 3 行
+        small = sources.build_html(self._brief(),
+                                   jin10=self._jin10(items=items, n=12),
+                                   max_length=4000)
+        self.assertLessEqual(self._jin10_seg(small).count('<div class="ev">'), 3)
+
+
 class AhCardTest(unittest.TestCase):
     """「A+H 溢价看板」卡（ah 参数）：无报告整卡省略、行数据与缺数行渲染、位置在看盘之后。"""
 

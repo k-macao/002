@@ -1,0 +1,59 @@
+# 金十快讯独立栏目（2026-12-13）
+
+> 金十数据实时快讯流，作为**独立栏目**接入页面（`#jin10Section`）与推送（「金十快讯」卡）。
+> token = GitHub Actions secret **`j10_token`**（金十 MCP 开放平台 Bearer Token，46 位），
+> 只经 workflow `env` 注入 `J10_TOKEN`，不落仓库、不回显。
+
+## 一、数据链（三级降级，永不阻塞）
+
+| 级 | 端点 | 鉴权 | 说明 |
+|---|---|---|---|
+| 1 | `POST https://mcp.jin10.com/mcp`（JSON-RPC `tools/call list_flash`） | `Authorization: Bearer $J10_TOKEN` | 金十 MCP 开放平台；**入参仅 `cursor`（可选），每页固定 20 条**；SSE 返回（`data:` 行）；内层 `{status,message,data:{items,next_cursor,has_more}}` |
+| 2 | `GET https://www.jin10.com/flash_newest.js` | 无 | 公开最新快讯 50 条，`var newest = [...]`；字段更全（`data.source` 一级来源、`important` 重要度） |
+| 3 | 都失败 | — | `{ok: False, error: "mcp: …; newest: …"}` 如实返回，**页面整段省略、推送整卡省略** |
+
+- **条目口径**：`{time, content, url, title?, source?, important?}`，时间倒序原样透传不改写；
+  **空内容条目（VIP 锁定等）直接跳过，不编造标题**；`title` 仅在与 `content` 并存时携带。
+- **链接**：MCP 侧用条目自带 `url`（`https://flash.jin10.com/detail/<id>`）；兜底侧由条目 `id`
+  构造同一形态 detail 链接——**数据内生映射**（探针实测同一条目 MCP 返回的正是该 URL），
+  无 id 时退回 `data.source_link`，再缺则纯文本（绝不编造 URL）。
+- **`★` / 来源标注**：仅当条目自带 `important` / `source` 字段时渲染（MCP 侧无此字段则不标）。
+- 缓存：`flash_report()` 进程内 **300s**（快讯有时效性），失败同样入缓存；`clear_cache()` 供测试。
+- CLI：`python3 jin10_feeds.py --check [--json]`（0=成功，1=失败）。
+
+## 二、接入点
+
+| 位置 | 行为 |
+|---|---|
+| 页面 | `index.html #jin10Section`（A+H 溢价看板与情绪热力图之间）+ `app.js` 拉 `api/jin10` 渲染最新 15 条（时间 + 正文 + 原文链接）；静态托管保留骨架与口径说明 |
+| 接口 | `GET /api/jin10` → `jin10_feeds.flash_report()`（模块内 300s 缓存） |
+| 推送卡 | `push_brief.main()` 预先 `flash_report()`（**`JIN10=0` 关闭**）→ `build_html(jin10=...)`，插在 **A+H 看板之后、情绪热力图之前**；行数随容量档 **3/6/10** 收敛；表头 sub 带 `N 条 · 截至 HH:MM · 来源 金十 MCP/公开快讯`（页脚口径会被 meta_text 剥掉，行数据不会） |
+| workflow | `.github/workflows/daily-push.yml` 注入 `J10_TOKEN: ${{ secrets.j10_token }}` |
+
+## 三、分页（与全站同一机制）
+
+栏目内容进推送全文后，**超单页上限（会员 98,000 / 免费 19,500）由既有
+`push_brief.paginate_content` 按顶层卡片边界自动切 N 页**（页眉「第 i/N 页」、
+标题带页码后缀）；单页装得下时行为逐字节不变。页面侧固定展示最新 15 条，无需分页。
+详见 `docs/ah_pairs.md` 第三节（分页机制）。
+
+## 四、探针与契约实测
+
+- `jin10_probe.py` + `.github/workflows/jin10-probe.yml`（workflow_dispatch 手动触发）：
+  依次探测 MCP initialize / tools/list / list_flash、flash-api（x-app-id）、flash_newest.js，
+  结果落 `probe/jin10` 分支（`jin10_probe_out.txt` 等）。
+- **2026-12-13 实测结论**：`j10_token` = MCP Bearer（initialize/tools/list/list_flash 全 200）；
+  `list_flash` 入参仅 `cursor`（`additionalProperties:false`，传 limit 会报参数错）、每页 20 条、
+  item 必填 `content/time/url`；`flash-api` 公开 x-app-id 可用（带 important/source），
+  `flash_newest.js` 无鉴权可用（50 条）。正式接入采用 MCP 主链 + flash_newest 兜底。
+
+## 五、测试
+
+| 文件 | 用例 |
+|---|---|
+| `test_jin10_feeds.py`（新，第 16 个门禁文件） | 11：兜底解析（detail 映射/source/important/VIP 用 title）、坏载荷、双失败错误链、MCP 成功（两跳 + Bearer）、RPC 错降级、HTTP/工具错、业务 status 降级、缓存复用/force/失败缓存、limit 夹取、CLI 退出码 |
+| `test_sources.py` `Jin10CardTest` | 5：无报告省略、行数据/链接/★/来源、兜底 via 标签、位置在热力图前、档位行数封顶 10/3 |
+| `test_server.py` | 1：`GET /api/jin10` 形状契约（200 + ok/items/via/error；ok 时 via ∈ mcp/newest） |
+| `test_push_gate.py` | 1：`JIN10` 开 + 夹具 → 推送正文带金十快讯卡；两处 setUp 隔离 `JIN10=0` |
+
+运行：`python3 -m unittest test_jin10_feeds`；全量门禁 16 个 `test_*.py`。

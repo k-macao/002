@@ -1304,3 +1304,42 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   }
   load();
 })();
+
+/* 金十快讯独立栏目：server.py 可用时用 /api/jin10 覆盖；静态托管保留骨架与口径说明。 */
+(function(){
+  const list=document.getElementById('jin10List');
+  const summaryEl=document.getElementById('jin10Summary');
+  const pillEl=document.getElementById('jin10Pill');
+  if(!list) return;
+  function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  async function load(){
+    if(typeof isGithubPages!=='undefined' && isGithubPages) return;
+    try{
+      const res=await fetch('api/jin10');
+      if(!res.ok) return;
+      const data=await res.json();
+      if(!data||!data.ok||!(data.items||[]).length) return;
+      const viaLabel=({mcp:'金十 MCP',newest:'公开快讯'})[data.via]||'金十数据';
+      const asOf=String(data.as_of||'');
+      if(pillEl){
+        pillEl.textContent=`${data.n||data.items.length} 条 · 截至 ${asOf.slice(11,16)||'—'} · ${viaLabel}`;
+      }
+      if(summaryEl){
+        summaryEl.innerHTML=`金十数据实时快讯流 <mark class="num">${data.n||data.items.length}</mark> 条`
+          +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}，来源 ${esc(viaLabel)}）。`
+          +`内容与时间原样透传，链接回指金十原文；空内容条目（VIP 锁定等）跳过不编造。`;
+      }
+      const rows=data.items.slice(0,15).map(it=>{
+        const hhmm=String(it.time||'').slice(11,16);
+        const body=it.url
+          ?`<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.content)}</a>`
+          :esc(it.content);
+        const star=it.important?'<b>★</b> ':'';
+        const srcBit=it.source?` <span class="radar-src">${esc(it.source)}</span>`:'';
+        return `<li class="radar-item">${star}<span class="radar-src">${esc(hhmm)}</span> ${body}${srcBit}</li>`;
+      }).join('');
+      list.innerHTML=rows;
+    }catch(e){ /* 静态托管 / 离线：保留骨架 */ }
+  }
+  load();
+})();
