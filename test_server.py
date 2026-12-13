@@ -253,6 +253,21 @@ class ServerSmokeTest(unittest.TestCase):
         self.assertEqual(data["fx"]["rate"], 0.92)
         self.assertIn("示例", data["sources"]["a"])
 
+    def test_jin10_endpoint_shape(self):
+        # GET /api/jin10：形状契约——200 + ok 键；离线环境 ok=False 如实带 error，
+        # 联网环境可能 ok=True（token 在 Actions secret，本机多半走公开快讯兜底）。
+        status, raw = request(self.base, "GET", "/api/jin10")
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertIn("ok", data)
+        self.assertIn("items", data)
+        self.assertIn("via", data)
+        self.assertIn("error", data)
+        if data["ok"]:
+            self.assertIsInstance(data["items"], list)
+            self.assertGreater(data["n"], 0)
+            self.assertIn(data["via"], ("mcp", "newest"))
+
     def test_ah_endpoint_live_shape(self):
         # 实时路由（不打参数）：200 + 形状契约；离线环境 ok=False 如实报错，
         # 联网环境可能 ok=True——只断言键与类型，不锁值。

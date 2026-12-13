@@ -44,7 +44,8 @@
 推送分页（2026-12-12）：正文超过单页上限（会员 10 万字 / 普通 2 万字，
 ``PUSHPLUS_MAX_CHARS`` 可覆盖）时不再靠容量收敛砍内容，而是按顶层卡片边界
 切成 N 页逐页发送，每页带「第 i/N 页」页眉与标题后缀；单页装得下时逐字节
-保持原行为。``AH_PAIRS=0`` 关闭「A+H 溢价看板」取数。
+保持原行为。``AH_PAIRS=0`` 关闭「A+H 溢价看板」取数；
+``JIN10=0`` 关闭「金十快讯」独立栏目取数（J10_TOKEN → MCP，公开快讯兜底）。
 
 退出码：0 成功，1 未配置 token，2 推送失败，3 大盘数据非最新（已跳过推送），
 4 内容未通过敏感词检测（已跳过推送），5 设计层去 AI 味严格模式拦截（已跳过推送），
@@ -102,12 +103,12 @@ def collect_brief():
 
 def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                   review_line=None, quant=None, indicator=None, radar=None,
-                  ah=None, max_length=None):
+                  ah=None, jin10=None, max_length=None):
     """渲染 HTML 简报。``brief`` 缺省时现场抓取；推送路径先过敏感词过滤再传入。
 
     ``review_line`` 为记分系统生成的「昨日复盘」行；``quant`` / ``indicator`` /
-    ``radar`` / ``ah`` 由 main 预先算好传入（同一进程只算一次），``max_length``
-    用于 ``PUSH_TIER=summary`` 摘要版口径。
+    ``radar`` / ``ah`` / ``jin10`` 由 main 预先算好传入（同一进程只算一次），
+    ``max_length`` 用于 ``PUSH_TIER=summary`` 摘要版口径。
     """
     if brief is None:
         brief = collect_brief()
@@ -115,6 +116,7 @@ def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                               hk_review=hk_review, us_review=us_review,
                               review_line=review_line, quant=quant,
                               indicator=indicator, radar=radar, ah=ah,
+                              jin10=jin10,
                               max_length=max_length)
 
 
@@ -347,13 +349,27 @@ def main():
         except Exception as error:
             print(f"A+H 看板取数跳过：{error}", flush=True)
 
+    # 金十快讯独立栏目：JIN10=0 关闭；MCP（J10_TOKEN）与公开快讯都失败 →
+    # ok=False → 整卡省略。内容超单页上限时由下方既有分页机制逐页发送。
+    jin10_report = None
+    jin10_enabled = os.environ.get("JIN10", "1").strip().lower() not in (
+        "0", "false", "off", "no")
+    if jin10_enabled:
+        try:
+            import jin10_feeds
+            candidate = jin10_feeds.flash_report()
+            if isinstance(candidate, dict) and candidate.get("ok"):
+                jin10_report = candidate
+        except Exception as error:
+            print(f"金十快讯取数跳过：{error}", flush=True)
+
     # 完整版按 PUSH_BUILD_CAP 全量渲染（不再向容量收敛要空间），超单页上限时
     # 发送侧分页；PUSH_TIER=summary 仍按 12,000 收敛成单页。
     content = build_content(datetime.now(), review=review, brief=brief,
                             hk_review=hk_review, us_review=us_review,
                             review_line=review_line, quant=quant,
                             indicator=indicator_report, radar=radar_report,
-                            ah=ah_report,
+                            ah=ah_report, jin10=jin10_report,
                             max_length=tier_max or PUSH_BUILD_CAP)
 
     # ── 登记今日判断 + 落盘开篇历史 / 雷达轨迹（页面与明日推送只读）──

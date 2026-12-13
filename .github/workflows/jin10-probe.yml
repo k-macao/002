@@ -1,17 +1,12 @@
 name: 金十数据接口探针
 
 # 诊断：确认 secrets.j10_token 对应的接入方式（MCP / flash-api / 公开快讯）。
-# 输出同时打进 job 日志并提交到 probe/jin10 分支（本会话 token 无 Actions 读权限，
-# 结果文件是主要读取通道）。确认契约后此触发器收回到 workflow_dispatch。
+# 输出同时打进 job 日志并提交到 probe/jin10 分支（便于无 Actions 读权限时取结果）。
+# 2026-12-13 实测结论：j10_token = 金十 MCP Bearer Token（list_flash 每页 20 条），
+# 契约见 docs/jin10_column.md；日常用 workflow_dispatch 手动触发即可。
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - arena/72805f61-002
-    paths:
-      - jin10_probe.py
-      - .github/workflows/jin10-probe.yml
 
 permissions:
   contents: write

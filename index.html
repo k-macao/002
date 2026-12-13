@@ -503,6 +503,18 @@
       </article>
     </section>
 
+    <section class="pixel-section" id="jin10Section" data-column="金十快讯">
+      <div class="pixel-section-head">
+        <div><h2>金十快讯</h2></div>
+        <span class="ai-pill" id="jin10Pill">金十数据 · 实时快讯流</span>
+      </div>
+      <article class="insight-card" id="jin10Card">
+        <p class="quant-summary" id="jin10Summary">金十数据独立栏目：实时快讯流（内容 / 时间原样透传，链接回指金十原文）。服务端配置 <code>J10_TOKEN</code> 时走金十 MCP 开放平台，未配置退回公开最新快讯；server.py 可用时从 <code>/api/jin10</code> 读取实时结果。</p>
+        <ul class="radar-items" id="jin10List"></ul>
+        <div class="insight-foot" data-meta="1"><span>快讯按发布时间倒序，页面展示最新 15 条、推送按容量档 3/6/10 条收敛；内容超单页上限时推送侧按卡片边界自动分页（与全站同一机制）。VIP 锁定等空内容条目直接跳过，不编造标题。仅作观察，不构成投资建议。实时结果见 <code>/api/jin10</code>。</span></div>
+      </article>
+    </section>
+
     <section class="pixel-section" id="heatmapSection">
       <div class="pixel-section-head">
         <div><h2>AI 情绪热力图</h2></div>
