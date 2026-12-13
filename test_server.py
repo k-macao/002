@@ -504,5 +504,29 @@ def PathRead(path):
         return f.read()
 
 
+class SinaEndpointTest(unittest.TestCase):
+    """GET /api/sina：端点形状（沙箱离线 → ok=False 如实返回；有网 → ok=True 带指标）。"""
+
+    def test_sina_endpoint_shape(self):
+        srv_port = free_port()
+        srv = start_server(srv_port)
+        try:
+            status, raw = request(f"http://127.0.0.1:{srv_port}",
+                                  "GET", "/api/sina")
+            self.assertEqual(status, 200)
+            data = json.loads(raw)
+            for key in ("ok", "n", "source", "ashare", "global", "fx"):
+                self.assertIn(key, data)
+            if data["ok"]:
+                self.assertGreater(data["n"], 0)
+                self.assertIsInstance(data["ashare"], list)
+            else:
+                # 降级如实报错，绝不 500、绝不抛异常
+                self.assertTrue(data.get("error"))
+        finally:
+            srv.terminate()
+            srv.wait(timeout=5)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

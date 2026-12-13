@@ -1,0 +1,39 @@
+name: 新浪财经接口探针
+
+# 诊断：确认 secrets.sina_token 对应的接入方式，并实测「重要指标」数据契约
+# （hq.sinajs Referer/GBK、s_ 简略指数、int_ 全球指数、汇率、日 K）。
+# 输出同时打进 job 日志并提交到 probe/sina 分支（便于无 Actions 读权限时取结果）。
+# 契约确认后用于新浪财经独立栏目（docs/sina_column.md）。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 探针（token 只进环境变量，不回显）
+        env:
+          SINA_TOKEN: ${{ secrets.sina_token }}
+        run: python3 sina_probe.py 2>&1 | tee sina_probe_out.txt
+
+      - name: 结果提交到 probe/sina 分支
+        run: |
+          git config user.name "sina-probe"
+          git config user.email "probe@users.noreply.github.com"
+          git checkout --orphan probe-tmp
+          git reset
+          git add sina_probe_out.txt sina_probe_*.txt
+          git commit -m "probe result: ${GITHUB_SHA::7}"
+          git push --force origin HEAD:probe/sina

@@ -1343,3 +1343,49 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   }
   load();
 })();
+
+/* 新浪财经 · 重要指标：server.py 可用时用 /api/sina 覆盖；静态托管保留骨架与口径说明。 */
+(function(){
+  const box=document.getElementById('sinaIndicators');
+  const summaryEl=document.getElementById('sinaSummary');
+  const pillEl=document.getElementById('sinaPill');
+  if(!box) return;
+  function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function pctBit(pct){
+    if(typeof pct!=='number'||!isFinite(pct)) return '';
+    const arrow=pct>0?'↑':(pct<0?'↓':'·');
+    return ` ${arrow} ${pct>0?'+':''}${pct.toFixed(2)}%`;
+  }
+  function line(label,rows,withPct){
+    if(!rows||!rows.length) return '';
+    const bits=rows.map(r=>{
+      const value=(typeof r.price==='number')?r.price:r.value;
+      const text=(typeof value==='number'&&isFinite(value))
+        ?(r.date?value.toFixed(4):value.toFixed(2)):'—';
+      const tail=withPct?pctBit(r.pct):(r.date?`（${esc(r.date)}）`:'');
+      return `${esc(r.name||'')} ${text}${tail}`;
+    }).join(' · ');
+    return `<li class="radar-item"><b>${esc(label)}</b> ${bits}</li>`;
+  }
+  async function load(){
+    if(typeof isGithubPages!=='undefined' && isGithubPages) return;
+    try{
+      const res=await fetch('api/sina');
+      if(!res.ok) return;
+      const data=await res.json();
+      if(!data||!data.ok) return;
+      if(pillEl){
+        pillEl.textContent=`${data.n||0} 项 · 拉取 ${data.pulled_at||'—'} · 新浪财经`;
+      }
+      if(summaryEl){
+        summaryEl.innerHTML=`重要指标 <mark class="num">${data.n||0}</mark> 项`
+          +`（A 股 ${(data.ashare||[]).length} · 全球 ${(data.global||[]).length} · 汇率 ${(data.fx||[]).length}，拉取 ${esc(data.pulled_at||'—')}）。`
+          +`指数涨跌为接口契约字段；汇率只报当前值与日期，不算涨跌。`;
+      }
+      box.innerHTML=line('A股',data.ashare,true)
+        +line('全球',data.global,true)
+        +line('汇率',data.fx,false);
+    }catch(e){ /* 静态托管 / 离线：保留骨架 */ }
+  }
+  load();
+})();

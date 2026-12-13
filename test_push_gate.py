@@ -67,6 +67,7 @@ class MarketGateTest(unittest.TestCase):
         os.environ["RADAR_HISTORY_PATH"] = os.path.join(self._tmp.name, "radar_history.json")
         os.environ["PUSHPLUS_TOKEN"] = "fake-token-gate"
         os.environ["JIN10"] = "0"               # 闸门用例不带金十取数（离线确定性）
+        os.environ["SINA"] = "0"                # 闸门用例不带新浪取数（离线确定性）
         os.environ.pop("SKIP_MARKET_CHECK", None)
         os.environ.pop("MARKET_FRESHNESS_FORCE", None)
         os.environ.pop("SKIP_SENSITIVE_CHECK", None)
@@ -87,6 +88,7 @@ class MarketGateTest(unittest.TestCase):
         self._tmp.cleanup()
         for key in ("PUSHPLUS_TOKEN", "PUSHPLUS_API_URL", "PUSHPLUS_TOPIC",
                     "JIN10",
+                    "SINA",
                     "SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",
                     "SKIP_SENSITIVE_CHECK", "SENSITIVE_FORCE", "SENSITIVE_LEXICON"):
             os.environ.pop(key, None)
@@ -222,6 +224,7 @@ class PaginationTest(unittest.TestCase):
         os.environ.pop("PUSH_TIER", None)
         os.environ["AH_PAIRS"] = "0"          # 分页用例不带 A+H 取数（离线确定性）
         os.environ["JIN10"] = "0"              # 分页用例不带金十取数（离线确定性）
+        os.environ["SINA"] = "0"               # 分页用例不带新浪取数（离线确定性）
         for key in ("SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",
                     "SKIP_SENSITIVE_CHECK", "SENSITIVE_FORCE", "SENSITIVE_LEXICON"):
             os.environ.pop(key, None)
@@ -240,6 +243,7 @@ class PaginationTest(unittest.TestCase):
         self._tmp.cleanup()
         for key in ("PUSHPLUS_TOKEN", "PUSHPLUS_MAX_CHARS", "PUSH_TIER", "AH_PAIRS",
                     "JIN10",
+                    "SINA",
                     "SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",
                     "SKIP_SENSITIVE_CHECK", "SENSITIVE_FORCE", "SENSITIVE_LEXICON"):
             os.environ.pop(key, None)
@@ -369,6 +373,42 @@ class PaginationTest(unittest.TestCase):
         self.assertIn("【金十测试快讯】", content)
         self.assertIn("flash.jin10.com/detail/20261213142123490800", content)
         self.assertIn("第二条快讯", content)
+
+    def test_sina_card_flows_into_push(self):
+        # SINA 开 + 夹具注入 → 推送正文带「新浪财经 · 重要指标」卡；
+        # setUp 的 SINA=0 隔离态下不应出现（下方先验一次关闭态）。
+        import unittest.mock as mock
+        import sina_feeds
+        fixture = {"ok": True, "source": "新浪财经", "n": 3,
+                   "pulled_at": "14:30", "error": "",
+                   "ashare": [{"code": "s_sh000001", "name": "上证指数",
+                               "price": 3629.0979, "change": -23.6099,
+                               "pct": -0.65, "volume": 5584035.0,
+                               "amount": 85187848.0}],
+                   "global": [{"code": "int_dji", "name": "道琼斯",
+                               "value": 46247.29, "change": 299.97,
+                               "pct": 0.65}],
+                   "fx": [{"code": "DINIW", "name": "美元指数",
+                           "value": 105.4948, "time": "06:20:40",
+                           "date": "2026-12-12"}]}
+        # 关闭态（setUp SINA=0）：不渲染新浪卡
+        rc = self._run_main(self._capture())
+        self.assertEqual(rc, 0)
+        self.assertNotIn("新浪财经 · 重要指标", self.sent[0]["content"])
+        # 开启态 + 注入 → 卡片与指标行在场
+        os.environ.pop("SINA", None)
+        try:
+            with mock.patch.object(sina_feeds, "indicators_report",
+                                   return_value=fixture):
+                rc = self._run_main(self._capture())
+            self.assertEqual(rc, 0)
+            content = self.sent[-1]["content"]
+            self.assertIn('<span class="tag">新浪财经 · 重要指标</span>', content)
+            self.assertIn("上证指数 3629.10 ↓ -0.65%", content)
+            self.assertIn("道琼斯 46247.29 ↑ +0.65%", content)
+            self.assertIn("美元指数 105.4948（2026-12-12）", content)
+        finally:
+            os.environ["SINA"] = "0"
 
 
 if __name__ == "__main__":
