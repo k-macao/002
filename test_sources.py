@@ -3392,30 +3392,33 @@ class AhCardTest(unittest.TestCase):
         self.assertNotIn("汇率 0.92", out)
 
 
-class SinaCardTest(unittest.TestCase):
-    """新浪财经 · 重要指标卡：分组、档位收敛、省略与位置口径。"""
+class SinaAhCardTest(unittest.TestCase):
+    """新浪财经 · A+H 量价卡（替换原 hq 重要指标卡）：周期档位、缺失、省略、位置。"""
 
-    REPORT = {
-        "ok": True, "source": "新浪财经", "n": 3, "pulled_at": "14:30",
-        "ashare": [
-            {"code": "s_sh000001", "name": "上证指数", "price": 3629.0979,
-             "change": -23.6099, "pct": -0.65, "volume": 5584035.0,
-             "amount": 85187848.0},
-            {"code": "s_sz399001", "name": "深证成指", "price": 10684.36,
-             "change": -110.742, "pct": -1.03, "volume": 613735966.0,
-             "amount": 86233478.0},
-        ],
-        "global": [
-            {"code": "int_dji", "name": "道琼斯", "value": 46247.29,
-             "change": 299.97, "pct": 0.65},
-            {"code": "int_nikkei", "name": "日经指数", "value": 44946.64,
-             "change": -408.35, "pct": -0.90},
-        ],
-        "fx": [
-            {"code": "DINIW", "name": "美元指数", "value": 105.4948,
-             "time": "06:20:40", "date": "2026-12-12"},
-        ],
-        "error": "",
+    MCP = {
+        "ok": True, "via": "mcp", "n": 8, "pulled_at": "10:10",
+        "errors": {}, "error": "",
+        "ah_vp": {"n_pairs": 2, "periods": ["week", "month", "quarter"],
+                  "errors": [], "pairs": [
+            {"name": "工商银行",
+             "a": {"symbol": "sh601398", "as_of": "2026-12-11",
+                   "week": {"pct": 1.2, "vol_pct": -5.3},
+                   "month": {"pct": 3.1, "vol_pct": 2.0},
+                   "quarter": {"pct": -0.4, "vol_pct": -8.1}},
+             "h": {"symbol": "01398", "as_of": "2026-12-11",
+                   "week": {"pct": 0.8, "vol_pct": -2.1},
+                   "month": {"pct": 2.4, "vol_pct": 1.0},
+                   "quarter": {"pct": 1.1, "vol_pct": -3.5}}},
+            {"name": "中国银行",
+             "a": {"symbol": "sh601988", "as_of": "2026-12-11",
+                   "week": {"pct": -0.5, "vol_pct": 1.2},
+                   "month": {"pct": 1.0, "vol_pct": -0.3},
+                   "quarter": {"pct": 2.2, "vol_pct": 4.4}},
+             "h": {"symbol": "03988", "as_of": "2026-12-11",
+                   "week": None,
+                   "month": {"pct": 0.9, "vol_pct": 0.4},
+                   "quarter": {"pct": 1.5, "vol_pct": -2.0}}},
+        ]},
     }
 
     def _render(self, **kwargs):
@@ -3423,45 +3426,50 @@ class SinaCardTest(unittest.TestCase):
         return sources.build_html({"金十数据": [{"title": "x", "url": ""}]},
                                   **kwargs)
 
-    def test_full_groups(self):
-        out = self._render(sina=self.REPORT)
-        self.assertIn("新浪财经 · 重要指标", out)
-        self.assertIn("<b>A股</b> 上证指数 3629.10 ↓ -0.65% · "
-                      "深证成指 10684.36 ↓ -1.03%", out)
-        self.assertIn("<b>全球</b> 道琼斯 46247.29 ↑ +0.65% · "
-                      "日经指数 44946.64 ↓ -0.90%", out)
-        # 汇率只报当前值与日期（涨跌未验证 → 不算）
-        self.assertIn("<b>汇率</b> 美元指数 105.4948（2026-12-12）", out)
-        self.assertNotIn("美元指数 105.4948 ↑", out)
-        self.assertIn("3 项", out)
-        self.assertIn("拉取 14:30", out)
+    def test_full_rows_both_sides(self):
+        out = self._render(sina_mcp=self.MCP)
+        self.assertIn("新浪财经 · A+H 量价", out)
+        self.assertIn("<b>工商银行·A</b> 周 +1.20%（量-5.30%） · "
+                      "月 +3.10%（量+2.00%） · 季 -0.40%（量-8.10%）", out)
+        self.assertIn("<b>工商银行·H</b> 周 +0.80%（量-2.10%） · "
+                      "月 +2.40%（量+1.00%） · 季 +1.10%（量-3.50%）", out)
+        self.assertIn("<b>中国银行·A</b>", out)
+        # 单周期缺失 → —（不补零）
+        self.assertIn("<b>中国银行·H</b> 周 — · 月 +0.90%（量+0.40%） · "
+                      "季 +1.50%（量-2.00%）", out)
+        self.assertIn("2 对", out)
+        self.assertIn("拉取 10:10", out)
 
-    def test_missing_value_shows_dash(self):
-        report = dict(self.REPORT)
-        report["ashare"] = [dict(self.REPORT["ashare"][0], price=None)]
-        out = self._render(sina=report)
-        self.assertIn("上证指数 —", out)
+    def test_level_gates_periods(self):
+        # 档位由容量收敛决定（超长才降档）：动态定位 L0/L1/L2 的 cap。
+        # L0：cap 极小 → plans 耗尽停在 level0，只出季。
+        lvl0 = self._render(sina_mcp=self.MCP, max_length=1)
+        seg = lvl0[lvl0.index("新浪财经 · A+H 量价"):]
+        self.assertIn("季 -0.40%", seg[:1500])
+        self.assertNotIn("周 +1.20%", seg[:1500])
+        self.assertNotIn("月 +3.10%", seg[:1500])
+        # L2：cap 足够 → 周/月/季全出。
+        lvl2 = self._render(sina_mcp=self.MCP, max_length=10 ** 6)
+        self.assertIn("周 +1.20%", lvl2)
+        self.assertIn("月 +3.10%", lvl2)
+        # L1：cap = len(L2)-1 → L2 放不下、L1 必放得下（L1 比 L2 只少周行）。
+        lvl1 = self._render(sina_mcp=self.MCP, max_length=len(lvl2) - 1)
+        self.assertNotIn("周 +1.20%", lvl1)
+        self.assertIn("月 +3.10%", lvl1)
+        self.assertIn("季 -0.40%", lvl1)
 
     def test_omitted_when_bad(self):
-        for bad in (None, {}, {"ok": False}, {"ok": True, "ashare": [],
-                                              "global": [], "fx": []}):
-            self.assertNotIn("新浪财经 · 重要指标", self._render(sina=bad))
+        for bad in (None, {}, {"ok": False}, {"ok": True},
+                    {"ok": True, "ah_vp": {"pairs": []}}):
+            self.assertNotIn("新浪财经 · A+H 量价",
+                             self._render(sina_mcp=bad))
 
-    def test_summary_level_has_ashare_only(self):
-        out = sources.build_html(
-            {"金十数据": [{"title": "x", "url": ""}]},
-            sina=self.REPORT, max_length=3500)
-        self.assertIn("新浪财经 · 重要指标", out)
-        self.assertIn("上证指数", out)
-        seg_start = out.index("新浪财经 · 重要指标")
-        self.assertNotIn("道琼斯", out[seg_start:seg_start + 500])
-        self.assertNotIn("美元指数", out[seg_start:seg_start + 500])
-
-    def test_position_after_jin10_before_heatmap(self):
-        out = self._render(sina=self.REPORT)
-        s = out.index("新浪财经 · 重要指标")
-        h = out.index("AI 情绪热力图")
-        self.assertLess(s, h)
+    def test_position_before_heatmap_and_no_hq_card(self):
+        out = self._render(sina_mcp=self.MCP)
+        self.assertLess(out.index("新浪财经 · A+H 量价"),
+                        out.index("AI 情绪热力图"))
+        # 原 hq「重要指标」12 项卡已下线
+        self.assertNotIn("重要指标", out)
 
 
 class SinaMcpCardTest(unittest.TestCase):
@@ -3553,18 +3561,10 @@ class SinaMcpCardTest(unittest.TestCase):
             self.assertNotIn("新浪财经 · 市场透视",
                              self._render(sina_mcp=bad))
 
-    def test_position_after_sina_before_heatmap(self):
-        out = self._render(sina=self.MCP and {"ok": True, "n": 1,
-                                              "pulled_at": "17:00",
-                                              "ashare": [{"name": "上证指数",
-                                                          "price": 3629.1,
-                                                          "pct": -0.65}],
-                                              "global": [], "fx": []},
-                           sina_mcp=self.MCP)
-        a = out.index("新浪财经 · 重要指标")
+    def test_position_after_ah_before_heatmap(self):
+        out = self._render(sina_mcp=self.MCP)
         b = out.index("新浪财经 · 市场透视")
         c = out.index("AI 情绪热力图")
-        self.assertLess(a, b)
         self.assertLess(b, c)
 
 

@@ -515,20 +515,18 @@ class SinaEndpointTest(unittest.TestCase):
                                   "GET", "/api/sina")
             self.assertEqual(status, 200)
             data = json.loads(raw)
-            for key in ("ok", "n", "source", "ashare", "global", "fx"):
+            # 新浪 MCP 总报告：A+H 量价（ah_vp）+ 市场透视各组
+            for key in ("ok", "n", "pulled_at", "errors"):
                 self.assertIn(key, data)
-            # 市场透视（MCP）随行：测试环境无 SINA_TOKEN → ok False 如实带 error
-            mcp = data.get("mcp")
-            self.assertIsInstance(mcp, dict)
-            self.assertIn("ok", mcp)
-            if not mcp.get("ok"):
-                self.assertTrue(mcp.get("error"))
             if data["ok"]:
                 self.assertGreater(data["n"], 0)
-                self.assertIsInstance(data["ashare"], list)
+                self.assertIsInstance(data.get("errors"), dict)
+                if "ah_vp" in data:
+                    self.assertGreaterEqual(data["ah_vp"]["n_pairs"], 1)
             else:
-                # 降级如实报错，绝不 500、绝不抛异常
+                # 测试环境无 SINA_TOKEN → ok=False 如实带 error；绝不 500
                 self.assertTrue(data.get("error"))
+                self.assertNotIn("ashare", data)
         finally:
             srv.terminate()
             srv.wait(timeout=5)

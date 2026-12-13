@@ -60,6 +60,15 @@ TARGETS = [
     ("kline_hk", ["全市场股票日K"],
      [{"market": "hk", "symbol": "01398", "num": "140", "fq_type": "qfq"},
       {"market": "hk", "symbol": "01398", "num": "140"}]),
+    # A+H 量价另两对（ah_pairs.PAIRS 第 2/3 对）
+    ("kline_cn_601988", ["全市场股票日K"],
+     [{"market": "cn", "symbol": "sh601988", "num": "140", "fq_type": "qfq"}]),
+    ("kline_hk_03988", ["全市场股票日K"],
+     [{"market": "hk", "symbol": "03988", "num": "140", "fq_type": "qfq"}]),
+    ("kline_cn_601939", ["全市场股票日K"],
+     [{"market": "cn", "symbol": "sh601939", "num": "140", "fq_type": "qfq"}]),
+    ("kline_hk_00939", ["全市场股票日K"],
+     [{"market": "hk", "symbol": "00939", "num": "140", "fq_type": "qfq"}]),
 ]
 
 

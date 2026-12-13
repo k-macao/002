@@ -18,6 +18,15 @@
   6. cnStockRatingHistory {symbol,page,num}  信披考评（必填 symbol，非 code）
   7. usTradingFundFlow1Day {symbol}          美股个股今日资金（必填 symbol）
 
+A+H 量价（2026-12-13 三轮探针）：``globalStockKlineDaily``
+``{market:cn|hk, symbol, num:"140", fq_type:"qfq"}`` → ``{"code":0,"data":[...]}``
+**倒序**日K（字段 day/open/high/low/close/volume/amount 全字符串），140 根
+覆盖约两季度；对子宇宙复用 ``ah_pairs.PAIRS`` 前三对（tx=sh…、h=01398.HK）。
+周/月/季口径（本地聚合，公式公开）：
+  - 涨跌幅 = 本周期末收盘 / 上一周期末收盘 − 1（进行中周期含最新收盘）
+  - 量变   = 本周期日均成交量 / 上一周期日均成交量 − 1（日均口径，进行中周期公平）
+  - 上一周期缺失（上市不足两周期）→ None（不补零）
+
 口径（不编造）：
 - A股分布字段序 = schema「up10」首位 + 围绕 flat 对称推断（up 降序 / down 升序），
   涨/平/跌总数自洽（探针样本 2959+186+2511=5656 家）；极端区间按该序取首尾桶。
@@ -41,6 +50,9 @@ TIMEOUT = 20.0
 MAX_RETRY = 2
 CACHE_TTL = 300.0
 TOP_N = 5                                      # 热榜类展示条数
+AH_TOP_N = 3                                   # A+H 量价展示对数（ah_pairs.PAIRS 前 N）
+KLINE_NUM = "140"                              # 日K根数：约两季度（探针实测满额返回）
+KLINE_TOOL = "globalStockKlineDaily"
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
@@ -332,6 +344,114 @@ def _group_us_flow(text: str) -> dict:
             "net": net, "transcnt": int(transcnt) if transcnt else None}
 
 
+def _bucket(day: str, gran: str) -> str:
+    """交易日 → 周期桶键：ISO 周 / 月 / 季。"""
+    year, month, date = (int(x) for x in day.split("-"))
+    if gran == "week":
+        iso = __import__("datetime").date(year, month, date).isocalendar()
+        return f"{iso[0]}-W{iso[1]:02d}"
+    if gran == "month":
+        return f"{year:04d}-{month:02d}"
+    return f"{year:04d}-Q{(month - 1) // 3 + 1}"
+
+
+def _parse_kline(text: str) -> list[dict]:
+    """日K工具载荷 → 按日期升序的 ``[{day, close, volume}]``（float）。"""
+    obj = _inner(text)
+    if obj.get("code") not in (None, 0):
+        raise _McpError(f"kline code {obj.get('code')}")
+    data = obj.get("data")
+    if not isinstance(data, list) or not data:
+        raise _McpError("kline empty")
+    bars = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        day = str(item.get("day") or "").strip()
+        close, volume = _num(item.get("close")), _num(item.get("volume"))
+        if not day or close is None:
+            continue
+        bars.append({"day": day, "close": close,
+                     "volume": volume if volume is not None else 0.0})
+    if not bars:
+        raise _McpError("kline no usable bars")
+    bars.sort(key=lambda b: b["day"])
+    return bars
+
+
+def _period_metric(bars: list[dict], gran: str) -> dict | None:
+    """升序日K → 单周期量价：涨跌幅（周期末收盘环比）+ 量变（日均量环比）。
+
+    上一周期缺失 → None（不补零）。桶按日期升序连续切分。
+    """
+    if not bars:
+        return None
+    buckets: list = []
+    for bar in bars:
+        key = _bucket(bar["day"], gran)
+        if buckets and buckets[-1][0] == key:
+            buckets[-1][1].append(bar)
+        else:
+            buckets.append((key, [bar]))
+    if len(buckets) < 2:
+        return None
+    (cur_key, cur), (prev_key, prev) = buckets[-1], buckets[-2]
+    prev_close = prev[-1]["close"]
+    if not prev_close:
+        return None
+    pct = (cur[-1]["close"] / prev_close - 1.0) * 100.0
+    cur_avg = sum(b["volume"] for b in cur) / len(cur)
+    prev_avg = sum(b["volume"] for b in prev) / len(prev)
+    vol_pct = (cur_avg / prev_avg - 1.0) * 100.0 if prev_avg else None
+    return {"pct": round(pct, 2),
+            "vol_pct": round(vol_pct, 2) if vol_pct is not None else None,
+            "period": cur_key, "prev_period": prev_key,
+            "bars": len(cur), "prev_bars": len(prev)}
+
+
+def _fetch_ah_side(session: str, token: str, market: str,
+                   symbol: str) -> dict:
+    """单侧日K → 周/月/季三周期量价（含 as_of）。"""
+    text = _tool_call(KLINE_TOOL,
+                      {"market": market, "symbol": symbol,
+                       "num": KLINE_NUM, "fq_type": "qfq"},
+                      session, token)
+    bars = _parse_kline(text)
+    return {"symbol": symbol, "as_of": bars[-1]["day"],
+            "week": _period_metric(bars, "week"),
+            "month": _period_metric(bars, "month"),
+            "quarter": _period_metric(bars, "quarter")}
+
+
+def _fetch_ah_vp(session: str, token: str) -> dict:
+    """A+H 量价：PAIRS 前 AH_TOP_N 对 × A/H 两侧 × 周/月/季。
+
+    单侧失败该侧省略（entry 保留另一侧）；对子全失败抛 _McpError。
+    """
+    import ah_pairs
+    pairs_out, side_errors = [], []
+    for pair in ah_pairs.PAIRS[:AH_TOP_N]:
+        entry = {"name": str(pair.get("name") or ""),
+                 "a": None, "h": None}
+        h_symbol = str(pair.get("h") or "").split(".")[0]
+        for side, market, symbol in (("a", "cn", str(pair.get("tx") or "")),
+                                     ("h", "hk", h_symbol)):
+            if not symbol:
+                side_errors.append(f"{entry['name']}.{side}: no symbol")
+                continue
+            try:
+                entry[side] = _fetch_ah_side(session, token, market, symbol)
+            except _McpError as exc:
+                side_errors.append(f"{entry['name']}.{side}: {exc}")
+        if entry["a"] or entry["h"]:
+            pairs_out.append(entry)
+    if not pairs_out:
+        raise _McpError("; ".join(side_errors) or "no ah pairs")
+    return {"pairs": pairs_out, "n_pairs": len(pairs_out),
+            "periods": ["week", "month", "quarter"],
+            "errors": side_errors}
+
+
 # ---------------------------------------------------------------- 总取数
 def overview() -> dict:
     """拉七组「市场透视」→ 分组报告（组级降级，永不抛异常）。
@@ -376,7 +496,17 @@ def overview() -> dict:
             report["errors"][key] = str(exc)
         except Exception as exc:                      # 解析兜底，不中断其余组
             report["errors"][key] = f"{type(exc).__name__}: {exc}"
+    # A+H 量价（多调用组：3 对 × A/H 两侧日K → 周/月/季）
+    try:
+        report["ah_vp"] = _fetch_ah_vp(session, token)
+    except _McpError as exc:
+        report["errors"]["ah_vp"] = str(exc)
+    except Exception as exc:
+        report["errors"]["ah_vp"] = f"{type(exc).__name__}: {exc}"
+
     groups = [k for k, *_ in plan if k in report]
+    if "ah_vp" in report:
+        groups.append("ah_vp")
     if not groups:
         report["error"] = "; ".join(f"{k}: {v}"
                                     for k, v in report["errors"].items()) \
@@ -453,6 +583,26 @@ def main(argv=None) -> int:
             years = " · ".join(f"{y['year']} {y['level']}{y['descrip']}"
                                for y in rt["years"])
             print(f"  信披考评: {years}")
+        ah = report.get("ah_vp")
+        if ah:
+            for pair in ah.get("pairs", []):
+                for side in ("a", "h"):
+                    data = pair.get(side)
+                    if not data:
+                        continue
+                    bits = []
+                    for gran in ("week", "month", "quarter"):
+                        metric = data.get(gran)
+                        if metric:
+                            bits.append(
+                                f'{gran} {metric["pct"]:+.2f}%'
+                                f'（量{metric["vol_pct"]:+.2f}%）'
+                                if metric.get("vol_pct") is not None
+                                else f'{gran} {metric["pct"]:+.2f}%')
+                        else:
+                            bits.append(f"{gran} —")
+                    print(f"  {pair['name']}.{side.upper()} "
+                          f"{data.get('symbol', '')}: {' · '.join(bits)}")
         uf = report.get("us_flow")
         if uf:
             print(f"  美股资金({uf['symbol'] if 'symbol' in uf else ''}"

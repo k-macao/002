@@ -375,30 +375,25 @@ class PaginationTest(unittest.TestCase):
         self.assertIn("第二条快讯", content)
 
     def test_sina_card_flows_into_push(self):
-        # SINA 开 + 夹具注入 → 推送正文带「新浪财经 · 重要指标」与
+        # SINA 开 + 夹具注入 → 推送正文带「新浪财经 · A+H 量价」与
         # 「新浪财经 · 市场透视」两张卡；SINA=0 隔离态都不出现。
         import unittest.mock as mock
-        import sina_feeds
         import sina_mcp_feeds
-        fixture = {"ok": True, "source": "新浪财经", "n": 3,
-                   "pulled_at": "14:30", "error": "",
-                   "ashare": [{"code": "s_sh000001", "name": "上证指数",
-                               "price": 3629.0979, "change": -23.6099,
-                               "pct": -0.65, "volume": 5584035.0,
-                               "amount": 85187848.0}],
-                   "global": [{"code": "int_dji", "name": "道琼斯",
-                               "value": 46247.29, "change": 299.97,
-                               "pct": 0.65}],
-                   "fx": [{"code": "DINIW", "name": "美元指数",
-                           "value": 105.4948, "time": "06:20:40",
-                           "date": "2026-12-12"}]}
-        # 关闭态（setUp SINA=0）：不渲染新浪卡
-        rc = self._run_main(self._capture())
-        self.assertEqual(rc, 0)
-        self.assertNotIn("新浪财经 · 重要指标", self.sent[0]["content"])
-        mcp_fixture = {
-            "ok": True, "via": "mcp", "n": 7, "pulled_at": "17:05",
+        fixture = {
+            "ok": True, "via": "mcp", "n": 8, "pulled_at": "10:10",
             "errors": {}, "error": "",
+            "ah_vp": {"n_pairs": 1, "periods": ["week", "month", "quarter"],
+                      "errors": [], "pairs": [
+                {"name": "工商银行",
+                 "a": {"symbol": "sh601398", "as_of": "2026-12-11",
+                       "week": {"pct": 1.2, "vol_pct": -5.3},
+                       "month": {"pct": 3.1, "vol_pct": 2.0},
+                       "quarter": {"pct": -0.4, "vol_pct": -8.1}},
+                 "h": {"symbol": "01398", "as_of": "2026-12-11",
+                       "week": {"pct": 0.8, "vol_pct": -2.1},
+                       "month": {"pct": 2.4, "vol_pct": 1.0},
+                       "quarter": {"pct": 1.1, "vol_pct": -3.5}}},
+            ]},
             "cn_breadth": {"date": "2026-12-11", "up": 2959, "flat": 186,
                            "down": 2511, "total": 5656, "up_extreme": 42,
                            "down_extreme": 7},
@@ -418,28 +413,27 @@ class PaginationTest(unittest.TestCase):
                         "amount": 4696212623.174, "net": 91615834.3163,
                         "transcnt": 423817},
         }
-        # 关闭态也不应出现市场透视卡
-        self.assertNotIn("新浪财经 · 市场透视",
-                         self.sent[0]["content"])
+        # 关闭态（setUp SINA=0）：两张新浪卡都不渲染
+        rc = self._run_main(self._capture())
+        self.assertEqual(rc, 0)
+        closed = self.sent[0]["content"]
+        self.assertNotIn("新浪财经 · A+H 量价", closed)
+        self.assertNotIn("新浪财经 · 市场透视", closed)
         # 开启态 + 注入 → 两张卡与关键行都在场
         os.environ.pop("SINA", None)
         try:
-            with mock.patch.object(sina_feeds, "indicators_report",
-                                   return_value=fixture), \
-                    mock.patch.object(sina_mcp_feeds, "overview_report",
-                                      return_value=mcp_fixture):
+            with mock.patch.object(sina_mcp_feeds, "overview_report",
+                                   return_value=fixture):
                 rc = self._run_main(self._capture())
             self.assertEqual(rc, 0)
             content = self.sent[-1]["content"]
-            self.assertIn('<span class="tag">新浪财经 · 重要指标</span>', content)
-            self.assertIn("上证指数 3629.10 ↓ -0.65%", content)
-            self.assertIn("道琼斯 46247.29 ↑ +0.65%", content)
-            self.assertIn("美元指数 105.4948（2026-12-12）", content)
+            self.assertIn('<span class="tag">新浪财经 · A+H 量价</span>', content)
+            self.assertIn("工商银行·A", content)
+            self.assertIn("周 +1.20%（量-5.30%）", content)
+            self.assertIn("季 -0.40%（量-8.10%）", content)
             self.assertIn('<span class="tag">新浪财经 · 市场透视</span>', content)
             self.assertIn("上涨2959 · 平盘186 · 下跌2511", content)
-            self.assertIn("九阳股份 4346", content)
-            self.assertIn("信披考评", content)
-            self.assertIn("成交额46.96亿", content)
+            self.assertNotIn("重要指标", content)
         finally:
             os.environ["SINA"] = "0"
 

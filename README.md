@@ -104,12 +104,12 @@ PUSHPLUS_TOKEN=xxx python3 push_brief.py
 - `DEEPSEEK_API_KEY=sk-...`：**全部搜索切换到 DeepSeek Search API**（2026-10-17 开放自研搜索，`POST /v1/tools/search`，$0.75/千次成功请求、空结果免费、5 QPS）。仓库里原先经 Google News RSS 检索的 11 个源（10 个财经社区 + Reuters）与「Google news 中文」在配置后优先用 DeepSeek（`site: / lang: / after:` 算子），未配置 / 失败 / 空结果自动回退原 RSS 通道；页面底部新增「全网搜索」卡片（`GET /api/search`），另有 `GET /api/deepseek/status` 自检与 `GET|POST /api/fetch` 单页抓取（Fetch API）。GitHub Actions 加同名 Secret 即启用。配套变量：`DEEPSEEK_SEARCH_ENABLED=0`（显式禁用）、`DEEPSEEK_API_BASE_URL`（覆盖端点地址）、`DEEPSEEK_NEWS_QUERY`（覆盖中文新闻源检索词）。接入细节与成本口径见 `docs/deepseek_search.md`。
 - `HITHINK_FINANCE_API_KEY=...`：**同花顺金融数据（fuyao.aicubes.cn）**——指数快照 / 日K / 量价四象限（AI 看盘维度②与量化日报策略区的量比实测），以及推送卡片「指标实测」的 10 指标 × 4 指数日K 输入。鉴权走 Header `X-api-key`；无 key 时量价退回成交额环比口径、指标实测整卡省略，均不阻塞。自检 `python3 hithink_feeds.py --check`，指标口径见 `docs/indicator_lab.md`。2026-12-12 起扩展三个公开端点：热股榜 + 热门专题 → 热力图「市场热度」块，涨停池三连 → 看盘维度③ 涨停归因尾注（东财缺数时实测兜底），结果进程内缓存 900s；端内专用端点（主力资金/筹码/新概念等 9 个）不接（key 无权限）。覆盖审查与逐栏目结论见 `docs/hithink_coverage.md`。
 - **「A+H 溢价看板」新栏目（2026-12-12）**：30 对 A+H 双重上市公司的现价与折溢价——A 价走同花顺 `a-share/prices` 批量快照（无 key 退回腾讯批量行情），H 价走东方财富港股批量行情（同花顺无港股个股行情，见审查文档），汇率走东财中间价候选序列，全部失败如实标「汇率暂缺」不编数；溢价率 =(A−H折CNY)/H折CNY×100%，缺双边行情的对进「缺数」行不参与排名。推送卡插在 AI 看盘之后、页面 `#ahSection`、接口 `GET /api/ah`，开关 `AH_PAIRS=0`，口径见 `docs/ah_pairs.md`。
-- **「新浪财经 · 重要指标」独立栏目（2026-12-13）**：A 股四指数 + 全球五指数 + 美元指数/汇率
-  （`hq.sinajs.cn` 一次批量 12 项；**Referer 必需 + GBK 编码**，均经 Actions 探针实测）——页面
-  `#sinaSection`、推送「新浪财经 · 重要指标」卡（金十快讯之后）、`GET /api/sina`；开关
-  `SINA=1|0`（默认开）。指数涨跌为接口契约字段（与日 K 昨收交叉验证一致）；**汇率只报当前值
-  与日期——涨跌字段未验证，不算**（不编造）。`SINA_TOKEN`（GitHub secret `sina_token`）随
-  Bearer 头接入：实测公开端点不校验，留作新浪接口收紧时的鉴权位。
+- **新浪财经 · A+H 量价独立栏目（2026-12-13）**：同日**替换**原 hq「重要指标」12 项卡
+  （`sina_feeds.py` 下线）。工商银行 / 中国银行 / 建设银行 三对 A+H × A/H 两侧 ×
+  **周 / 月 / 季** 三周期量价：`globalStockKlineDaily`（qfq 前复权日K `num=140`，探针实测
+  倒序满额）本地聚合；涨跌幅 = 周期末收盘环比，量变 = **日均**成交量环比（进行中周期公平），
+  缺数「—」不补零。页面 `#sinaAhCard`、推送第一张新浪卡、`GET /api/sina` 的 `ah_vp`；
+  档位 0=季 / 1=+月 / 2=+周；`SINA=1|0` 开关。口径见 `docs/sina_column.md`。
 - **新浪财经 · 市场透视（MCP 七工具，2026-12-13）**：`sina_token` 的真实用途——新浪财经
   MCP（`mcp.finance.sina.com.cn/mcp-http`，**`X-Auth-Token` 会话鉴权**）。第二张卡接红圈
   七组：A股/美股涨跌分布、A股热搜（天级热度）、港股热度、全市场重大事项、信披考评

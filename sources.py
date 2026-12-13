@@ -6148,7 +6148,6 @@ def build_html(
     indicator: dict | None = None,
     ah: dict | None = None,
     jin10: dict | None = None,
-    sina: dict | None = None,
     sina_mcp: dict | None = None,
 ) -> str:
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
@@ -6161,10 +6160,9 @@ def build_html(
     离线与容量测试路径不受影响（推送由 push_brief 预先算好传入）。
     ``jin10`` 为「金十快讯」独立栏目报告（jin10_feeds.flash_report()）；None 或
     ok=False 或无条目时整卡省略（推送由 push_brief 预先算好传入）。
-    ``sina`` 为「新浪财经 · 重要指标」报告（sina_feeds.indicators_report()）；None 或
-    ok=False 或无指标时整卡省略（推送由 push_brief 预先算好传入）。
-    ``sina_mcp`` 为「新浪财经 · 市场透视」报告（sina_mcp_feeds.overview_report()，
-    七个红圈工具经新浪 MCP）；None 或 ok=False 或无组时整卡省略。
+    ``sina_mcp`` 为新浪 MCP 总报告（sina_mcp_feeds.overview_report()）：其中
+    ``ah_vp`` 渲染「新浪财经 · A+H 量价」卡（替换原 hq「重要指标」卡，2026-12-13），
+    其余组渲染「新浪财经 · 市场透视」卡；None、ok=False 或对应组缺失时整卡省略。
     ``review`` 为 A 股看盘结果；缺省时自动调用 analyze_ashare()（实时采集 → 快照兜底）。
     ``hk_review`` / ``us_review`` 为港股、美股看盘结果；缺省时分别调用 analyze_hk() / analyze_us()。
     2026-10-28 起「AI 政策研报」整栏下线（思维导图 / LSTM × Prophet / 结构化研报），
@@ -6572,57 +6570,56 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
                 f'{"".join(row_html)}</div>')
 
-    def _render_sina(level: int) -> str:
-        """「新浪财经 · 重要指标」卡（sina_feeds.indicators_report，2026-12-13）。
+    def _render_sina_ah(level: int) -> str:
+        """「新浪财经 · A+H 量价」卡（替换原 hq「重要指标」12 项卡，2026-12-13）。
 
-        无报告 / ok=False / 无指标 → ""（整卡省略）；档位收敛：0=A 股四指数，
-        1=+全球五指数， 2=+汇率三项。A 股/全球带涨跌（契约字段），汇率只报
-        当前值与日期（涨跌字段未验证，不算——不编造）。
+        数据：sina_mcp_feeds.overview_report()["ah_vp"]——ah_pairs.PAIRS 前 3 对
+        × A/H 两侧 × 周/月/季（日K qfq 本地聚合）。档位收敛按周期深度：
+        0=季，1=+月，2=+周（对子与两侧始终全展示）。
+        涨跌幅=周期末收盘环比；量变=日均成交量环比（进行中周期公平口径）。
+        单侧/单周期缺失 → 该位「—」（不补零）；ah_vp 缺失 → 整卡省略。
         """
-        if not isinstance(sina, dict) or not sina.get("ok"):
+        if not isinstance(sina_mcp, dict) or not sina_mcp.get("ok"):
             return ""
-        ashare = sina.get("ashare") or []
-        glob = sina.get("global") or []
-        fx = sina.get("fx") or []
-        if not (ashare or glob or fx):
+        ah = sina_mcp.get("ah_vp")
+        if not isinstance(ah, dict) or not ah.get("pairs"):
             return ""
-        shown = [row for row in (ashare, glob if level >= 1 else [],
-                                 fx if level >= 2 else []) if row]
-        sub_bits = [f'{sina.get("n") or (len(ashare) + len(glob) + len(fx))} 项']
-        if sina.get("pulled_at"):
-            sub_bits.append(f'拉取 {sina["pulled_at"]}')
-        sub_bits.append("来源 新浪财经")
+        grans = [("quarter", "季")]
+        if level >= 1:
+            grans = [("month", "月"), ("quarter", "季")]
+        if level >= 2:
+            grans = [("week", "周"), ("month", "月"), ("quarter", "季")]
+        sub_bits = [f'{ah.get("n_pairs") or len(ah["pairs"])} 对 · 周/月/季']
+        if sina_mcp.get("pulled_at"):
+            sub_bits.append(f'拉取 {sina_mcp["pulled_at"]}')
+        sub_bits.append("来源 新浪财经MCP")
 
-        def _pct_bit(pct):
-            if not isinstance(pct, (int, float)):
-                return ""
-            arrow = "↑" if pct > 0 else ("↓" if pct < 0 else "·")
-            return f" {arrow} {pct:+.2f}%"
+        def _bit(metric, glabel):
+            if not isinstance(metric, dict) or \
+                    not isinstance(metric.get("pct"), (int, float)):
+                return f"{glabel} —"
+            text = f'{glabel} {metric["pct"]:+.2f}%'
+            if isinstance(metric.get("vol_pct"), (int, float)):
+                text += f'（量{metric["vol_pct"]:+.2f}%）'
+            return text
 
-        def _line(label, rows, with_pct):
-            bits = []
-            for row in rows:
-                value = row.get("price") if row.get("price") is not None \
-                    else row.get("value")
-                if isinstance(value, (int, float)):
-                    text = f"{value:.4f}" if row.get("date") else f"{value:.2f}"
-                else:
-                    text = "—"
-                tail = _pct_bit(row.get("pct")) if with_pct else ""
-                if not with_pct and row.get("date"):
-                    tail = f"（{row['date']}）"
-                bits.append(f"{_esc(str(row.get('name') or ''))} {text}{tail}")
-            if not bits:
-                return ""
-            return f'<div class="ev"><b>{label}</b> {" · ".join(bits)}</div>'
-
-        lines = [_line("A股", ashare, True),
-                 _line("全球", glob, True) if level >= 1 else "",
-                 _line("汇率", fx, False) if level >= 2 else ""]
-        body = "".join(line for line in lines if line)
+        lines = []
+        for pair in ah.get("pairs") or []:
+            name = _esc(str(pair.get("name") or ""))
+            if not name:
+                continue
+            for side_key, side_label in (("a", "A"), ("h", "H")):
+                data = pair.get(side_key)
+                if not isinstance(data, dict):
+                    continue
+                bits = [_bit(data.get(g), glabel) for g, glabel in grans]
+                lines.append(f'<div class="ev"><b>{name}·{side_label}</b> '
+                             f'{" · ".join(bits)}</div>')
+        body = "".join(lines)
         if not body:
             return ""
-        return (f'<div class="card"><div class="hdr"><span class="tag">新浪财经 · 重要指标</span>'
+        return (f'<div class="card"><div class="hdr">'
+                f'<span class="tag">新浪财经 · A+H 量价</span>'
                 f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
                 f'{body}</div>')
 
@@ -7442,7 +7439,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + kanpan_card
             + _render_ah(deep_level)
             + _render_jin10(deep_level)
-            + _render_sina(deep_level)
+            + _render_sina_ah(deep_level)
             + _render_sina_mcp(deep_level)
             + heatmap_card
             + _policy_card(tight=deep_level < 2)
