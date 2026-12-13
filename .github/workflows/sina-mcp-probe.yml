@@ -1,0 +1,59 @@
+name: 新浪财经MCP探针
+
+# 诊断：确认 secrets.sina_token 对应的新浪 MCP 接入（mcp.finance.sina.com.cn，
+# X-Auth-Token 鉴权），tools/list 定位红圈工具准确名与 schema，并逐一真实调用。
+# 输出同时打进 job 日志并提交到 probe/sina-mcp 分支（便于无 Actions 读权限时取结果）。
+# 契约确认后接入新浪财经独立栏目（docs/sina_column.md）。
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/3e1c9221-002
+    paths:
+      - sina_mcp_probe.py
+      - .github/workflows/sina-mcp-probe.yml
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run MCP probe
+        env:
+          SINA_TOKEN: ${{ secrets.sina_token }}
+        run: |
+          set -uo pipefail
+          mkdir -p probe/sina-mcp
+          python3 sina_mcp_probe.py 2>&1 | tee probe/sina-mcp/log.txt
+          cp -f sina_mcp_out.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_tools.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_cn_updown.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_us_updown.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_hk_hot.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_global_hot.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_major_events.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_disclosure.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_us_moneyflow.txt probe/sina-mcp/ 2>/dev/null || true
+          # 任何失败都让 job 失败（诊断必须看到红）
+          if ! grep -q "PROBE:done" probe/sina-mcp/log.txt; then
+            echo "::error::probe did not finish"
+            exit 1
+          fi
+
+      - name: Publish to probe/sina-mcp
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          cd probe/sina-mcp
+          git init -q .
+          git config user.email "probe@local"
+          git config user.name "probe"
+          git add -A
+          git commit -qm "sina mcp probe result"
+          git branch -M probe/sina-mcp
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" probe/sina-mcp
