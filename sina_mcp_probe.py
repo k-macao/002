@@ -36,15 +36,22 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 TARGETS = [
     ("cn_updown", ["涨跌分布", "A股全市场"], [{}]),
     ("us_updown", ["美股市场涨跌分布"], [{}]),
-    ("hk_hot", ["港股热度榜"], [{}, {"page": 1}]),
-    ("global_hot", ["股票热搜榜"], [{"type": 1, "page": 1}, {"page": 1}, {}]),
+    ("hk_hot", ["港股热度榜"], [{}, {"pageIndex": "1", "pageSize": "8"}]),
+    # type 必填且取值 d(天级)/h(小时级)——二轮修正（传 1 得空数据）
+    ("global_hot", ["股票热搜榜"],
+     [{"type": "d", "num": "10"}, {"type": "h", "num": "10"},
+      {"type": "d"}, {"type": "h"}]),
+    # schema required=[market, symbols, pageSize]（字符串）；symbols 空 = 全市场
     ("major_events", ["重大事项"],
-     [{"market": 0, "code": "sz000002"}, {"market": 0},
-      {"market": 0, "code": "600519"}, {}]),
+     [{"market": "0", "symbols": "", "pageSize": "10"},
+      {"market": "0", "symbols": ""}, {"market": 0, "code": "sz000002"}]),
+    # 二轮修正：必填字段名是 symbol（传 code 被 Go 校验拒绝）
     ("disclosure", ["考评", "信披"],
-     [{"code": "sz000002"}, {"symbol": "sz000002"}, {"code": "600519"}, {}]),
+     [{"symbol": "sz000002", "page": "1", "num": "5"},
+      {"symbol": "sz000002"}, {"symbol": "600519"}]),
+    # 二轮修正：必填字段名是 symbol
     ("us_moneyflow", ["美股", "资金"],
-     [{"code": "AAPL"}, {"symbol": "AAPL"}, {"code": "TSLA"}, {}]),
+     [{"symbol": "AAPL"}, {"symbol": "TSLA"}, {"symbol": "NVDA"}]),
 ]
 
 
@@ -176,6 +183,27 @@ def main():
                            for k in ("code", "symbol") } )
         ok = False
         last_err = ""
+        fallback_text = None
+        fallback_args = None
+
+        def _good(text):
+            """业务错 / 空列表 → 不算成功（非 JSON 如 var hq_str 视为有效）。"""
+            try:
+                obj = json.loads(text)
+            except ValueError:
+                return True
+            if not isinstance(obj, dict):
+                return True
+            status = obj.get("status")
+            if isinstance(status, dict) and status.get("code") not in (None, 0):
+                return False
+            holder = obj.get("result") if isinstance(obj.get("result"), dict) \
+                else obj
+            data = holder.get("data") if isinstance(holder, dict) else None
+            if isinstance(data, (list, dict)) and not data:
+                return False
+            return True
+
         for args in trials:
             req_id += 1
             st, rh, body = post(url, {"jsonrpc": "2.0", "id": req_id,
@@ -203,6 +231,10 @@ def main():
                 if text is None:
                     last_err = "empty content"
                     continue
+                fallback_text, fallback_args = text, args
+                if not _good(text):
+                    last_err = f"bad data: {text[:160]}"
+                    continue
                 with open(f"sina_mcp_{label}.txt", "w", encoding="utf-8") as f:
                     f.write(f"# tool={name} args={json.dumps(args, ensure_ascii=False)}\n")
                     f.write(text)
@@ -215,6 +247,11 @@ def main():
             else:
                 last_err = f"http {st}: {body[:160]}"
         if not ok:
+            if fallback_text is not None:       # 保存最后一组（含空/错）供诊断
+                with open(f"sina_mcp_{label}.txt", "w", encoding="utf-8") as f:
+                    f.write(f"# tool={name} args="
+                            f"{json.dumps(fallback_args, ensure_ascii=False)}\n")
+                    f.write(fallback_text)
             summary.append(f"TARGET:{label} FAIL tool={name} err={last_err}")
             print(f"PROBE:{label} FAIL tool={name} err={last_err}")
         time.sleep(0.3)
