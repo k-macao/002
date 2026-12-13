@@ -70,6 +70,12 @@ def probe(name, url, **kwargs):
     return status, headers, body
 
 
+def _save(name, text):
+    with open(name, "w", encoding="utf-8") as fh:
+        fh.write(text or "")
+    print(f"PROBE:save {name} bytes={len(text or '')}", flush=True)
+
+
 def main():
     print(f"PROBE:env token_present={bool(TOKEN)} len={len(TOKEN)}", flush=True)
 
@@ -101,15 +107,20 @@ def main():
         _req("https://mcp.jin10.com/mcp",
              data={"jsonrpc": "2.0", "method": "notifications/initialized"},
              headers=rpc_headers)
-        # 工具清单
-        probe("mcp.tools_list", "https://mcp.jin10.com/mcp",
-              data={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-              headers=rpc_headers)
-        # list_flash（参数留空，先看 schema/默认行为）
-        probe("mcp.list_flash", "https://mcp.jin10.com/mcp",
-              data={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                    "params": {"name": "list_flash", "arguments": {}}},
-              headers=rpc_headers)
+        # 工具清单（全量落盘，提取 list_flash 的 inputSchema）
+        _, _, tl_body = probe("mcp.tools_list", "https://mcp.jin10.com/mcp",
+                              data={"jsonrpc": "2.0", "id": 2, "method": "tools/list",
+                                    "params": {}},
+                              headers=rpc_headers)
+        _save("jin10_probe_tools.txt", tl_body)
+        # list_flash：空参 / limit 变体（schema 为准，全量落盘）
+        for tag, args in (("empty", {}), ("limit30", {"limit": 30}),
+                          ("count30", {"count": 30})):
+            _, _, fl_body = probe(f"mcp.list_flash.{tag}", "https://mcp.jin10.com/mcp",
+                                  data={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                        "params": {"name": "list_flash", "arguments": args}},
+                                  headers=rpc_headers)
+            _save(f"jin10_probe_flash_{tag}.txt", fl_body)
     elif not TOKEN:
         print("PROBE:env 无 J10_TOKEN——MCP Bearer 探测跳过鉴权路径", flush=True)
 
