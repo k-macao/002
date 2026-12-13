@@ -10,12 +10,6 @@ permissions:
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - arena/3e1c9221-002
-    paths:
-      - sina_mcp_probe.py
-      - .github/workflows/sina-mcp-probe.yml
 
 jobs:
   probe:

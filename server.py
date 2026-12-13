@@ -25,7 +25,8 @@ GET  /api/big-v（或 /api/bigv）「大 V 分析」结构化 AI 框架推演（
 GET  /api/radar 「AI 独立开发雷达」7 模块 + 心法（?format=prompt 取当日 AI 提示词）
 GET  /api/ah 「A+H 溢价看板」30 对 AH 现价与折溢价（模块内 900s 缓存）
 GET  /api/jin10 「金十快讯」实时快讯流（J10_TOKEN → MCP，公开快讯兜底，300s 缓存）
-GET  /api/sina 「新浪财经 · 重要指标」A股/全球指数与汇率（hq.sinajs，300s 缓存）
+GET  /api/sina 「新浪财经」重要指标（hq.sinajs）+ 市场透视（MCP 七工具，
+    SINA_TOKEN → X-Auth-Token；组级降级，300s 缓存）
      方法来自 github.com/susumr/radar-dashboard；?format=prompt 直接给任意大模型复用。
 GET  /api/deepseek/status 配置自检（不泄漏 Key）
 GET  /api/search?q=...&count=10&need_content=0 全网搜索
@@ -46,6 +47,7 @@ from urllib.request import Request, urlopen
 import ah_pairs
 import jin10_feeds
 import sina_feeds
+import sina_mcp_feeds
 # 推送标题与 push_brief.py 共用同一常量，两条推送链路标题保持一致。
 from push_brief import PUSH_TITLE
 import deepseek_search
@@ -347,13 +349,17 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(HTTPStatus.OK, {"error": str(error)})
             return self.send_json(HTTPStatus.OK, report)
         if path == "/api/sina":
-            # 「新浪财经 · 重要指标」：hq.sinajs 批量 12 项（Referer 必需），
-            # SINA_TOKEN 随 Bearer 头接入（实测公开端点不校验，留作鉴权位）；
-            # 模块内 300s 缓存；失败 ok=False 如实返回，页面整段省略。
+            # 「新浪财经」双报告：重要指标（hq.sinajs 批量 12 项，Referer 必需）
+            # + 市场透视（MCP 七工具，SINA_TOKEN → X-Auth-Token 会话鉴权）。
+            # 各自模块内 300s 缓存；失败 ok=False 如实返回，页面整段省略。
             try:
-                report = sina_feeds.indicators_report()
+                report = dict(sina_feeds.indicators_report())
             except Exception as error:
-                return self.send_json(HTTPStatus.OK, {"error": str(error)})
+                report = {"error": str(error)}
+            try:
+                report["mcp"] = sina_mcp_feeds.overview_report()
+            except Exception as error:
+                report["mcp"] = {"ok": False, "error": str(error)}
             return self.send_json(HTTPStatus.OK, report)
         if path == "/api/quant":
             # 「AI 量化日报」：五维分析 + 策略信号 + 风险 + 100 字摘要 + 42 个原子动作方案。

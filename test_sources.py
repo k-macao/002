@@ -3464,5 +3464,109 @@ class SinaCardTest(unittest.TestCase):
         self.assertLess(s, h)
 
 
+class SinaMcpCardTest(unittest.TestCase):
+    """新浪财经 · 市场透视卡（MCP 七组）：渲染、档位、省略、位置。"""
+
+    MCP = {
+        "ok": True, "via": "mcp", "n": 7, "pulled_at": "17:05",
+        "errors": {}, "error": "",
+        "cn_breadth": {"date": "2026-12-11", "time": "15:01:05", "up": 2959,
+                       "flat": 186, "down": 2511, "total": 5656,
+                       "up_extreme": 42, "down_extreme": 7},
+        "us_breadth": {"rise": 2803, "ping": 868, "fall": 2939,
+                       "up_extreme": 203, "down_extreme": 251,
+                       "time": "Dec 11 07:09PM EST"},
+        "cn_hot": [{"name": "九阳股份", "symbol": "sz002242", "pv": 4346,
+                    "title": "下周一停牌"},
+                   {"name": "中际旭创", "symbol": "sz300308", "pv": 4150}],
+        "hk_hot": [{"name": "MINIMAX-W", "symbol": "00100", "pct": 22.103},
+                   {"name": "腾讯控股", "symbol": "00700", "pct": -0.6296}],
+        "events": {"date": "2026-12-12",
+                   "items": [{"name": "*ST南置", "title": "停复牌",
+                              "symbol": "sz002305"},
+                             {"name": "晶华微", "title": "停复牌",
+                              "symbol": "sh688130"}]},
+        "rating": {"symbol": "sz000002",
+                   "years": [{"year": "2025", "level": "C",
+                              "descrip": "合格"},
+                             {"year": "2024", "level": "B",
+                              "descrip": "良好"}]},
+        "us_flow": {"symbol": "AAPL", "date": "2026-12-11",
+                    "amount": 4696212623.174, "net": 91615834.3163,
+                    "transcnt": 423817},
+    }
+
+    def _render(self, **kwargs):
+        kwargs.setdefault("max_length", 100000)
+        return sources.build_html({"金十数据": [{"title": "x", "url": ""}]},
+                                  **kwargs)
+
+    def test_full_groups(self):
+        out = self._render(sina_mcp=self.MCP)
+        self.assertIn("新浪财经 · 市场透视", out)
+        self.assertIn("<b>A股涨跌</b> 上涨2959 · 平盘186 · 下跌2511"
+                      "（共5656 · 2026-12-11）", out)
+        self.assertIn("≥10%区间42家 / ≤-10%区间7家", out)
+        self.assertIn("<b>美股涨跌</b> 涨2803 · 平868 · 跌2939"
+                      "（Dec 11 07:09PM EST）", out)
+        self.assertIn("<b>A股热搜·热度</b> 九阳股份 4346 · 中际旭创 4150", out)
+        self.assertIn("<b>港股热度</b> MINIMAX-W ↑ +22.10% · "
+                      "腾讯控股 ↓ -0.63%", out)
+        self.assertIn("<b>重大事项</b> 2026-12-12：*ST南置 停复牌 · "
+                      "晶华微 停复牌", out)
+        self.assertIn("<b>信披考评</b> sz000002 2025 C合格 · 2024 B良好", out)
+        # 金额：成交额不带符号、净流入带符号
+        self.assertIn("<b>美股资金</b> AAPL 成交额46.96亿 · "
+                      "净流入+9161.58万 · 42.4万笔（2026-12-11）", out)
+        self.assertNotIn("成交额+46.96亿", out)
+        self.assertIn("7 项", out)
+        self.assertIn("拉取 17:05", out)
+
+    def test_negative_net_signed(self):
+        mcp = dict(self.MCP)
+        mcp["us_flow"] = dict(self.MCP["us_flow"], net=-9333665.695)
+        out = self._render(sina_mcp=mcp)
+        self.assertIn("净流入-933.37万", out)
+
+    def test_level0_only_breadth(self):
+        out = sources.build_html({"金十数据": [{"title": "x", "url": ""}]},
+                                 sina_mcp=self.MCP, max_length=3500)
+        self.assertIn("新浪财经 · 市场透视", out)
+        seg = out[out.index("新浪财经 · 市场透视"):]
+        self.assertIn("上涨2959", seg[:700])
+        self.assertNotIn("九阳股份", seg[:700])     # 热榜 level1 才出
+        self.assertNotIn("信披考评", seg[:700])     # 考评 level2 才出
+        self.assertNotIn("≥10%区间", seg[:700])     # 极端区间 level1 才出
+
+    def test_partial_groups_render(self):
+        mcp = {"ok": True, "n": 2, "pulled_at": "17:05",
+               "cn_breadth": self.MCP["cn_breadth"],
+               "us_flow": self.MCP["us_flow"]}
+        out = self._render(sina_mcp=mcp)
+        self.assertIn("A股涨跌", out)
+        self.assertIn("美股资金", out)
+        self.assertNotIn("港股热度", out)
+
+    def test_omitted_when_bad(self):
+        for bad in (None, {}, {"ok": False},
+                    {"ok": True, "n": 0}):
+            self.assertNotIn("新浪财经 · 市场透视",
+                             self._render(sina_mcp=bad))
+
+    def test_position_after_sina_before_heatmap(self):
+        out = self._render(sina=self.MCP and {"ok": True, "n": 1,
+                                              "pulled_at": "17:00",
+                                              "ashare": [{"name": "上证指数",
+                                                          "price": 3629.1,
+                                                          "pct": -0.65}],
+                                              "global": [], "fx": []},
+                           sina_mcp=self.MCP)
+        a = out.index("新浪财经 · 重要指标")
+        b = out.index("新浪财经 · 市场透视")
+        c = out.index("AI 情绪热力图")
+        self.assertLess(a, b)
+        self.assertLess(b, c)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

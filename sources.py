@@ -6149,6 +6149,7 @@ def build_html(
     ah: dict | None = None,
     jin10: dict | None = None,
     sina: dict | None = None,
+    sina_mcp: dict | None = None,
 ) -> str:
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
 
@@ -6162,6 +6163,8 @@ def build_html(
     ok=False 或无条目时整卡省略（推送由 push_brief 预先算好传入）。
     ``sina`` 为「新浪财经 · 重要指标」报告（sina_feeds.indicators_report()）；None 或
     ok=False 或无指标时整卡省略（推送由 push_brief 预先算好传入）。
+    ``sina_mcp`` 为「新浪财经 · 市场透视」报告（sina_mcp_feeds.overview_report()，
+    七个红圈工具经新浪 MCP）；None 或 ok=False 或无组时整卡省略。
     ``review`` 为 A 股看盘结果；缺省时自动调用 analyze_ashare()（实时采集 → 快照兜底）。
     ``hk_review`` / ``us_review`` 为港股、美股看盘结果；缺省时分别调用 analyze_hk() / analyze_us()。
     2026-10-28 起「AI 政策研报」整栏下线（思维导图 / LSTM × Prophet / 结构化研报），
@@ -6620,6 +6623,103 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         if not body:
             return ""
         return (f'<div class="card"><div class="hdr"><span class="tag">新浪财经 · 重要指标</span>'
+                f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
+                f'{body}</div>')
+
+    def _render_sina_mcp(level: int) -> str:
+        """「新浪财经 · 市场透视」卡（sina_mcp_feeds.overview_report，2026-12-13）。
+
+        七组红圈数据（新浪 MCP，SINA_TOKEN → X-Auth-Token）：A股/美股涨跌分布、
+        A股热搜、港股热度、重大事项、信披考评、美股资金。档位收敛：
+        0=两市涨跌分布，1=+两热榜（分布附极端区间），2=+事项/考评/资金。
+        单组失败已在模块内降级为省略，这里按现存组渲染。
+        """
+        if not isinstance(sina_mcp, dict) or not sina_mcp.get("ok"):
+            return ""
+        cn = sina_mcp.get("cn_breadth")
+        us = sina_mcp.get("us_breadth")
+        cn_hot = sina_mcp.get("cn_hot") or []
+        hk_hot = sina_mcp.get("hk_hot") or []
+        events = sina_mcp.get("events")
+        rating = sina_mcp.get("rating")
+        us_flow = sina_mcp.get("us_flow")
+        if not any((cn, us, cn_hot, hk_hot, events, rating, us_flow)):
+            return ""
+        sub_bits = [f'{sina_mcp.get("n") or 0} 项']
+        if sina_mcp.get("pulled_at"):
+            sub_bits.append(f'拉取 {sina_mcp["pulled_at"]}')
+        sub_bits.append("来源 新浪财经MCP")
+
+        def _money(value, signed=True):
+            amount = abs(value)
+            sign = ("+" if value >= 0 else "-") if signed else ""
+            if amount >= 1e8:
+                return f"{sign}{amount / 1e8:.2f}亿"
+            if amount >= 1e4:
+                return f"{sign}{amount / 1e4:.2f}万"
+            return f"{sign}{amount:.0f}"
+
+        lines = []
+        if cn:
+            text = (f'上涨{cn["up"]} · 平盘{cn["flat"]} · 下跌{cn["down"]}'
+                    f'（共{cn["total"]} · {cn.get("date") or ""}）')
+            if level >= 1:
+                text += (f' · ≥10%区间{cn["up_extreme"]}家'
+                         f' / ≤-10%区间{cn["down_extreme"]}家')
+            lines.append(f'<div class="ev"><b>A股涨跌</b> {text}</div>')
+        if us:
+            text = (f'涨{us["rise"]} · 平{us["ping"]} · 跌{us["fall"]}'
+                    f'（{us.get("time") or ""}）')
+            if level >= 1:
+                text += (f' · ≥10% {us["up_extreme"]}'
+                         f' / ≤-10% {us["down_extreme"]}')
+            lines.append(f'<div class="ev"><b>美股涨跌</b> {text}</div>')
+        if level >= 1 and cn_hot:
+            bits = " · ".join(
+                f'{_esc(str(r.get("name") or ""))}'
+                + (f' {r["pv"]}' if isinstance(r.get("pv"), int) else "")
+                for r in cn_hot)
+            lines.append(f'<div class="ev"><b>A股热搜·热度</b> {bits}</div>')
+        if level >= 1 and hk_hot:
+            bits = []
+            for r in hk_hot:
+                pct = r.get("pct")
+                tail = ""
+                if isinstance(pct, (int, float)):
+                    arrow = "↑" if pct > 0 else ("↓" if pct < 0 else "·")
+                    tail = f" {arrow} {pct:+.2f}%"
+                bits.append(f'{_esc(str(r.get("name") or ""))}{tail}')
+            lines.append(f'<div class="ev"><b>港股热度</b> {" · ".join(bits)}</div>')
+        if level >= 2 and events:
+            bits = " · ".join(
+                f'{_esc(str(i.get("name") or ""))}'
+                + (f' {_esc(str(i["title"]))}' if i.get("title") else "")
+                for i in events.get("items") or [])
+            if bits:
+                lines.append(f'<div class="ev"><b>重大事项</b> '
+                             f'{events.get("date") or ""}：{bits}</div>')
+        if level >= 2 and rating:
+            bits = " · ".join(
+                f'{_esc(str(y.get("year") or ""))} '
+                f'{_esc(str(y.get("level") or ""))}{_esc(str(y.get("descrip") or ""))}'
+                for y in rating.get("years") or [])
+            if bits:
+                symbol = _esc(str(rating.get("symbol") or ""))
+                lines.append(f'<div class="ev"><b>信披考评</b> {symbol} {bits}</div>')
+        if level >= 2 and us_flow:
+            symbol = _esc(str(us_flow.get("symbol") or ""))
+            bits = [f'成交额{_money(us_flow["amount"], signed=False)}',
+                    f'净流入{_money(us_flow["net"])}']
+            if isinstance(us_flow.get("transcnt"), int):
+                bits.append(f'{us_flow["transcnt"] / 1e4:.1f}万笔')
+            date = us_flow.get("date") or ""
+            lines.append(f'<div class="ev"><b>美股资金</b> {symbol} '
+                         f'{" · ".join(bits)}（{date}）</div>')
+        body = "".join(lines)
+        if not body:
+            return ""
+        return (f'<div class="card"><div class="hdr">'
+                f'<span class="tag">新浪财经 · 市场透视</span>'
                 f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
                 f'{body}</div>')
 
@@ -7343,6 +7443,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + _render_ah(deep_level)
             + _render_jin10(deep_level)
             + _render_sina(deep_level)
+            + _render_sina_mcp(deep_level)
             + heatmap_card
             + _policy_card(tight=deep_level < 2)
             + policy_deep_cards

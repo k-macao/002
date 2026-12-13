@@ -63,6 +63,55 @@
 - 探针：`sina_probe.py` + `.github/workflows/sina-probe.yml`
   （`.github/workflows-dispatch` 手动触发，结果落 `probe/sina` 分支）。
 
+## 市场透视（新浪财经 MCP，七个红圈工具）
+
+`SINA_TOKEN` 的真实用途——新浪财经 MCP（芝麻开门智研平台，官方
+`github.com/sinafinance/mcpserver`）。数据源 `sina_mcp_feeds.py`，与指标卡并列的
+第二张卡「新浪财经 · 市场透视」（页面 `#sinaMcpCard` / 推送同名卡 /
+`GET /api/sina` 的 `mcp` 字段）。**2026-12-13 探针两轮实测**（75 个工具全量
+`sina_mcp_tools.txt` 落 `probe/sina-mcp` 分支）。
+
+### 接入契约
+
+- 端点：`https://mcp.finance.sina.com.cn/mcp-http`（Streamable HTTP）。
+- 鉴权：header **`X-Auth-Token: <TOKEN>`**（不是 Authorization Bearer）。
+- 会话：`initialize` 回 `mcp-session-id` 响应头 → 后续请求必带 →
+  `notifications/initialized` → `tools/call`（无会话态的两次独立 POST 不可行，
+  探针实测会话必需）。
+- 响应：JSON 或 SSE 双形态，按最后一条 `data:` 行解析。
+
+### 七工具与参数（探针实测 schema，二轮修正后）
+
+| 工具 | 参数 | 卡片组 | 说明 |
+|---|---|---|---|
+| `cnMarketUpdownDistribution` | `{}` | A股涨跌 | `zdp_updown` 字符串：id,日期,11桶,时间 |
+| `usMarketStatisticsUpdown` | `{}` | 美股涨跌 | rise/ping/fall + 明名桶 |
+| `globalStockHotBoard` | `{type:"d",num:"10"}` | A股热搜·热度 | **type 必填 d/h**（传 1 → 空数据） |
+| `hkStockHotBoard` | `{}` | 港股热度 | name + percent + pv |
+| `globalStockMajorEvents` | `{market:"0",symbols:"",pageSize:"10"}` | 重大事项 | schema required 三项；symbols 空 = 全市场，取最新日期组 top3 |
+| `cnStockRatingHistory` | `{symbol,page,num}` | 信披考评 | **必填 `symbol` 非 code**（传 code → Go 校验错）；默认 `sz000002`，可用 `SINA_RATING_SYMBOL` 覆盖 |
+| `usTradingFundFlow1Day` | `{symbol}` | 美股资金 | **必填 `symbol`**；默认 `AAPL`，可用 `SINA_USFLOW_SYMBOL` 覆盖 |
+
+### 口径（不编造）
+
+- **A股分布字段序**：schema 明示 `up10` 首位 + 围绕平盘对称推断
+  （up 降序 10%→0-2%，flat，down 升序 0-2→≤-10%）；涨/平/跌总数自洽
+  （探针样本 2959+186+2511=5656 家）。极端区间 = 首尾桶。
+- **美股资金只报可自证合计**：成交额 `amount`、净流入 = Σ(r*__in)−Σ(r*__out)
+  （= 末行 r0，样本自洽）、笔数 `transcnt`——**不标注小单/大单分档**
+  （r0..r3 与档位映射无文档可证，不猜）。
+- 热榜为**天级**（type=d）口径；考评/资金为**单标的数据**（默认值如上表）。
+
+### 失败与降级
+
+- 无 token → `ok:false error:no token`（快败，不发请求）。
+- initialize/会话失败 → 整体 `ok:false`。
+- **组级降级**：单工具失败 → 该组进 `errors` 省略，其余照常（`ok:true` 且
+  `n` = 存活组数）；全部失败 → `ok:false`。推送与页面整卡省略规则同指标卡。
+- 进程内 300s 缓存（成功与失败都缓存）。
+
 ## 历史
 
 - 2026-12-13：栏目上线（探针实测契约 → `sina_feeds.py` → 页面 / 推送 / API）。
+- 2026-12-13：市场透视上线（MCP 探针两轮 → `sina_mcp_feeds.py` 七红圈工具 →
+  第二张卡 / `/api/sina` 的 `mcp` 字段；`sina_token` 真实用途确认为 MCP 鉴权）。
