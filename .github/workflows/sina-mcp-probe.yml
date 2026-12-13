@@ -5,6 +5,9 @@ name: 新浪财经MCP探针
 # 输出同时打进 job 日志并提交到 probe/sina-mcp 分支（便于无 Actions 读权限时取结果）。
 # 契约确认后接入新浪财经独立栏目（docs/sina_column.md）。
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
