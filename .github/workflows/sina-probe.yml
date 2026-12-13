@@ -7,12 +7,6 @@ name: 新浪财经接口探针
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - arena/d07827cc-002
-    paths:
-      - sina_probe.py
-      - .github/workflows/sina-probe.yml
 
 permissions:
   contents: write

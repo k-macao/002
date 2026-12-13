@@ -3392,5 +3392,77 @@ class AhCardTest(unittest.TestCase):
         self.assertNotIn("汇率 0.92", out)
 
 
+class SinaCardTest(unittest.TestCase):
+    """新浪财经 · 重要指标卡：分组、档位收敛、省略与位置口径。"""
+
+    REPORT = {
+        "ok": True, "source": "新浪财经", "n": 3, "pulled_at": "14:30",
+        "ashare": [
+            {"code": "s_sh000001", "name": "上证指数", "price": 3629.0979,
+             "change": -23.6099, "pct": -0.65, "volume": 5584035.0,
+             "amount": 85187848.0},
+            {"code": "s_sz399001", "name": "深证成指", "price": 10684.36,
+             "change": -110.742, "pct": -1.03, "volume": 613735966.0,
+             "amount": 86233478.0},
+        ],
+        "global": [
+            {"code": "int_dji", "name": "道琼斯", "value": 46247.29,
+             "change": 299.97, "pct": 0.65},
+            {"code": "int_nikkei", "name": "日经指数", "value": 44946.64,
+             "change": -408.35, "pct": -0.90},
+        ],
+        "fx": [
+            {"code": "DINIW", "name": "美元指数", "value": 105.4948,
+             "time": "06:20:40", "date": "2026-12-12"},
+        ],
+        "error": "",
+    }
+
+    def _render(self, **kwargs):
+        kwargs.setdefault("max_length", 100000)
+        return sources.build_html({"金十数据": [{"title": "x", "url": ""}]},
+                                  **kwargs)
+
+    def test_full_groups(self):
+        out = self._render(sina=self.REPORT)
+        self.assertIn("新浪财经 · 重要指标", out)
+        self.assertIn("<b>A股</b> 上证指数 3629.10 ↓ -0.65% · "
+                      "深证成指 10684.36 ↓ -1.03%", out)
+        self.assertIn("<b>全球</b> 道琼斯 46247.29 ↑ +0.65% · "
+                      "日经指数 44946.64 ↓ -0.90%", out)
+        # 汇率只报当前值与日期（涨跌未验证 → 不算）
+        self.assertIn("<b>汇率</b> 美元指数 105.4948（2026-12-12）", out)
+        self.assertNotIn("美元指数 105.4948 ↑", out)
+        self.assertIn("3 项", out)
+        self.assertIn("拉取 14:30", out)
+
+    def test_missing_value_shows_dash(self):
+        report = dict(self.REPORT)
+        report["ashare"] = [dict(self.REPORT["ashare"][0], price=None)]
+        out = self._render(sina=report)
+        self.assertIn("上证指数 —", out)
+
+    def test_omitted_when_bad(self):
+        for bad in (None, {}, {"ok": False}, {"ok": True, "ashare": [],
+                                              "global": [], "fx": []}):
+            self.assertNotIn("新浪财经 · 重要指标", self._render(sina=bad))
+
+    def test_summary_level_has_ashare_only(self):
+        out = sources.build_html(
+            {"金十数据": [{"title": "x", "url": ""}]},
+            sina=self.REPORT, max_length=3500)
+        self.assertIn("新浪财经 · 重要指标", out)
+        self.assertIn("上证指数", out)
+        seg_start = out.index("新浪财经 · 重要指标")
+        self.assertNotIn("道琼斯", out[seg_start:seg_start + 500])
+        self.assertNotIn("美元指数", out[seg_start:seg_start + 500])
+
+    def test_position_after_jin10_before_heatmap(self):
+        out = self._render(sina=self.REPORT)
+        s = out.index("新浪财经 · 重要指标")
+        h = out.index("AI 情绪热力图")
+        self.assertLess(s, h)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

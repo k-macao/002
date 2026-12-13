@@ -58,4 +58,7 @@ jobs:
           # 金十数据独立栏目（可选）：配置后「金十快讯」卡走金十 MCP 开放平台；
           # 未配置自动退回公开最新快讯（flash_newest.js），推送不受影响。见 docs/jin10_column.md
           J10_TOKEN: ${{ secrets.j10_token }}
+          # 新浪财经 · 重要指标（可选）：hq.sinajs 公开指标无需 token 即可用，
+          # token 随 Bearer 头接入留作新浪接口收紧时的鉴权位。见 docs/sina_column.md
+          SINA_TOKEN: ${{ secrets.sina_token }}
         run: python push_brief.py
