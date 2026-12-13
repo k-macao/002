@@ -34,10 +34,27 @@ FLOW = ('{"result":{"data":[{"amount":4696212623.174,"date":"2026-12-11",'
         '"symbol":"AAPL","time":"16:00:00","transcnt":423817}],'
         '"status":{"code":0}}}')
 
+def kline_payload(n=140):
+    """倒序日K（近 n 个交易日，跳过周末），结构与探针实测一致。"""
+    import datetime
+    bars = []
+    day = datetime.date(2026, 12, 11)
+    while len(bars) < n:
+        if day.weekday() < 5:
+            bars.append({"day": day.isoformat(),
+                         "close": f"{10 + len(bars) * 0.01:.3f}",
+                         "volume": str(1000 + len(bars) * 10),
+                         "open": "10.0", "high": "10.1", "low": "9.9",
+                         "amount": "100000"})
+        day -= datetime.timedelta(days=1)
+    return json.dumps({"code": 0, "data": bars})   # 倒序（新→旧）
+
+
 TABLE = {"cnMarketUpdownDistribution": CN, "usMarketStatisticsUpdown": US,
          "hkStockHotBoard": HK, "globalStockHotBoard": CNHOT,
          "globalStockMajorEvents": EV, "cnStockRatingHistory": RT,
-         "usTradingFundFlow1Day": FLOW}
+         "usTradingFundFlow1Day": FLOW,
+         "globalStockKlineDaily": kline_payload()}
 
 
 def make_post(fail_tools=()):
@@ -114,6 +131,65 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(uf["date"], "2026-12-11")
 
 
+class KlinePeriodTest(unittest.TestCase):
+    """日K解析与周/月/季聚合（A+H 量价核心）。"""
+
+    def test_parse_kline_sorts_ascending(self):
+        bars = m._parse_kline(kline_payload(30))
+        self.assertEqual(len(bars), 30)
+        days = [b["day"] for b in bars]
+        self.assertEqual(days, sorted(days))
+        self.assertIsInstance(bars[0]["close"], float)
+
+    def test_parse_kline_errors(self):
+        with self.assertRaises(m._McpError):
+            m._parse_kline('{"code":500,"data":[]}')
+        with self.assertRaises(m._McpError):
+            m._parse_kline('{"code":0,"data":[]}')
+
+    def test_bucket_keys(self):
+        self.assertEqual(m._bucket("2026-12-11", "month"), "2026-12")
+        self.assertEqual(m._bucket("2026-12-11", "quarter"), "2026-Q4")
+        self.assertEqual(m._bucket("2026-03-05", "quarter"), "2026-Q1")
+        week = m._bucket("2026-12-11", "week")
+        self.assertTrue(week.startswith("2026-W"))
+
+    def test_period_metric_pct_and_avg_volume(self):
+        import datetime
+        bars = []
+        day = datetime.date(2026, 9, 7)          # 周一，连续两周
+        while day <= datetime.date(2026, 9, 18):
+            if day.weekday() < 5:
+                week = 0 if day < datetime.date(2026, 9, 14) else 1
+                bars.append({"day": day.isoformat(),
+                             "close": 100.0 + week * 10,
+                             "volume": 1000.0 + week * 1000.0})
+            day += datetime.timedelta(days=1)
+        metric = m._period_metric(bars, "week")
+        self.assertIsNotNone(metric)
+        # 涨跌：110/100 - 1 = +10%（本周期五根全 110，上周期全 100）
+        self.assertAlmostEqual(metric["pct"], 10.0, places=6)
+        # 量变：日均 2000 / 1000 - 1 = +100%
+        self.assertAlmostEqual(metric["vol_pct"], 100.0, places=6)
+        self.assertEqual(metric["bars"], 5)
+        self.assertEqual(metric["prev_bars"], 5)
+
+    def test_period_metric_insufficient_returns_none(self):
+        bars = [{"day": "2026-12-08", "close": 1.0, "volume": 10.0},
+                {"day": "2026-12-09", "close": 2.0, "volume": 10.0}]
+        for gran in ("week", "month", "quarter"):
+            self.assertIsNone(m._period_metric(bars, gran))
+
+    def test_full_kline_three_periods(self):
+        bars = m._parse_kline(kline_payload(140))     # 约两季度
+        for gran in ("week", "month", "quarter"):
+            metric = m._period_metric(bars, gran)
+            self.assertIsNotNone(metric, gran)
+            self.assertIn("pct", metric)
+            self.assertIn("vol_pct", metric)
+            self.assertTrue(metric["period"])
+
+
 class OverviewTest(unittest.TestCase):
     def setUp(self):
         m.clear_cache()
@@ -135,7 +211,7 @@ class OverviewTest(unittest.TestCase):
         os.environ[m.TOKEN_ENV] = "t" * 32
         report = m.overview()
         self.assertTrue(report["ok"], report)
-        self.assertEqual(report["n"], 7)
+        self.assertEqual(report["n"], 8)          # 七红圈组 + A+H 量价
         self.assertEqual(report["via"], "mcp")
         self.assertTrue(report["pulled_at"])
         # 鉴权字段 X-Auth-Token（非 Bearer）；initialize 不带会话，其后必带
@@ -158,6 +234,22 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(report["cn_breadth"]["up"], 2959)
         self.assertEqual(report["rating"]["symbol"], "sz000002")
         self.assertEqual(report["us_flow"]["symbol"], "AAPL")
+        # A+H 量价：3 对 × A/H 双侧 × 三周期
+        ah = report["ah_vp"]
+        self.assertEqual(ah["n_pairs"], 3)
+        self.assertEqual(ah["periods"], ["week", "month", "quarter"])
+        names = [p["name"] for p in ah["pairs"]]
+        self.assertEqual(names[:1], ["工商银行"])   # ah_pairs.PAIRS 顺序
+        for pair in ah["pairs"]:
+            for side in ("a", "h"):
+                data = pair[side]
+                self.assertTrue(data["symbol"])
+                self.assertTrue(data["as_of"])
+                for gran in ("week", "month", "quarter"):
+                    metric = data.get(gran)
+                    if metric is not None:
+                        self.assertIn("pct", metric)
+                        self.assertIn("vol_pct", metric)
 
     def test_no_token_fails_fast(self):
         m.POST_JSON = make_post()
@@ -171,10 +263,27 @@ class OverviewTest(unittest.TestCase):
         os.environ[m.TOKEN_ENV] = "t" * 32
         report = m.overview()
         self.assertTrue(report["ok"])
-        self.assertEqual(report["n"], 6)
+        # 七红圈组中 rating 失败 = 6，+ A+H 量价组 = 7
+        self.assertEqual(report["n"], 7)
         self.assertNotIn("rating", report)
         self.assertIn("rating", report["errors"])
         self.assertIn("cn_breadth", report)
+
+    def test_kline_fail_degrades_ah_only(self):
+        def fake(url, headers, data, timeout=20.0):
+            if data.get("method") == "tools/call" and \
+                    data["params"]["name"] == "globalStockKlineDaily":
+                return 200, {}, json.dumps(
+                    {"jsonrpc": "2.0", "id": 1, "result": {"content": [
+                        {"type": "text",
+                         "text": '{"code":500,"data":[]}'}]}})
+            return make_post()(url, headers, data, timeout)
+        m.POST_JSON = fake
+        os.environ[m.TOKEN_ENV] = "t" * 32
+        report = m.overview()
+        self.assertTrue(report["ok"])             # 其余七组照常
+        self.assertNotIn("ah_vp", report)
+        self.assertIn("ah_vp", report["errors"])
 
     def test_all_groups_fail(self):
         m.POST_JSON = make_post(fail_tools=tuple(TABLE))

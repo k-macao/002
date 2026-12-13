@@ -34,6 +34,12 @@ jobs:
           cp -f sina_mcp_major_events.txt probe/sina-mcp/ 2>/dev/null || true
           cp -f sina_mcp_disclosure.txt probe/sina-mcp/ 2>/dev/null || true
           cp -f sina_mcp_us_moneyflow.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_kline_cn.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_kline_hk.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_kline_cn_601988.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_kline_hk_03988.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_kline_cn_601939.txt probe/sina-mcp/ 2>/dev/null || true
+          cp -f sina_mcp_kline_hk_00939.txt probe/sina-mcp/ 2>/dev/null || true
           # 任何失败都让 job 失败（诊断必须看到红）
           if ! grep -q "PROBE:done" probe/sina-mcp/log.txt; then
             echo "::error::probe did not finish"

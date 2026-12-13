@@ -1,11 +1,17 @@
-# 新浪财经独立栏目（重要指标看板）
+# 新浪财经独立栏目（A+H 量价 + 市场透视）
 
-2026-12-13 新增。页面 `#sinaSection` + 推送卡「新浪财经 · 重要指标」+ `GET /api/sina`；
-数据源 `sina_feeds.py`（零第三方依赖），开关 `SINA=1|0`（默认开），关掉不渲染整卡。
-契约全部来自当日 **Actions 真实出网探针**（`sina_probe.py`，结果落 `probe/sina` 分支），
-未经实测的一律不写、不算。
+2026-12-13 新增，同日改版：原 hq.sinajs「重要指标」12 项卡（`sina_feeds.py`）**已替换为
+「新浪财经 · A+H 量价」卡**（新浪 MCP 日K聚合，见下节）。页面 `#sinaSection`（`#sinaAhCard`
++ `#sinaMcpCard` 两卡）+ 推送两张卡 + `GET /api/sina`（新浪 MCP 总报告）；开关 `SINA=1|0`
+（默认开）。契约全部来自当日 **Actions 真实出网探针**（`sina_probe.py` + `sina_mcp_probe.py`
+三轮，结果落 `probe/sina`、`probe/sina-mcp` 分支），未经实测的一律不写、不算。
 
-## 数据范围（重要指标）
+## ~~重要指标（hq.sinajs，已下线 2026-12-13）~~
+
+> **已替换**：`sina_feeds.py` 与「新浪财经 · 重要指标」卡整体下线（由下方 A+H 量价卡
+> 替换）；hq 契约仅存档如下，`sina_probe.py` 仍可作诊断。
+
+## 数据范围（原重要指标，存档）
 
 | 分组 | 代码 | 数量 | 展示字段 |
 |---|---|---|---|
@@ -56,12 +62,41 @@
 
 ## 测试与探针
 
-- 测试：`test_sina_feeds.py`（解析 / Referer / token Bearer / 降级 / 缓存 / CLI）、
-  `test_sources.py::SinaCardTest`（分组、档位、省略、金十之后热力图之前）、
+- 测试：`test_sina_mcp_feeds.py`（七组解析 / **日K与周月季聚合** / 会话头 / 实测参数 /
+  组级降级 / 缓存 / env 覆盖 / CLI）、`test_sources.py::SinaAhCardTest`（周期档位、缺失
+  「—」、省略、位置）、`test_sources.py::SinaMcpCardTest`（市场透视七组）、
   `test_server.py::SinaEndpointTest`（端点形状）、`test_push_gate.py`（SINA 隔离 ×2 +
-  流程用例关闭态不渲染 / 开启态带卡与指标行）。
+  流程用例关闭态不渲染 / 开启态带两张新浪卡）。
 - 探针：`sina_probe.py` + `.github/workflows/sina-probe.yml`
   （`.github/workflows-dispatch` 手动触发，结果落 `probe/sina` 分支）。
+
+## A+H 量价（替换原「重要指标」卡，2026-12-13）
+
+「新浪财经 · A+H 量价」卡：**周 / 月 / 季** 三周期量价分析，对子宇宙 = `ah_pairs.PAIRS`
+前 3 对（工商银行 / 中国银行 / 建设银行），A/H 两侧各一行。数据全走新浪 MCP。
+
+### 取数契约（三轮探针实测）
+
+- 工具：`globalStockKlineDaily`
+  `{market: cn|hk, symbol, num: "140", fq_type: "qfq"}` →
+  `{"code":0,"data":[...]}`，字段 `day/open/high/low/close/volume/amount`
+  （全字符串），**倒序**（新→旧），`num=140` 满额返回（约两季度，探针样本
+  2026-05-21 → 12-11）。
+- 代码：A 侧用 `PAIRS[].tx`（如 `sh601398`），H 侧用 `PAIRS[].h` 前缀（`01398.HK` → `01398`）。
+- 调用量：3 对 × 2 侧 = **6 次日K / 次总取数**（与七红圈工具合计约 13 次，300s 缓存）。
+
+### 周/月/季口径（本地聚合，公式公开，不编造）
+
+- 桶键：ISO 周（`YYYY-Www`）/ 月（`YYYY-MM`）/ 季（`YYYY-Qn`），按 `day` 升序连续切分。
+- **涨跌幅** = 本周期末收盘 / 上一周期末收盘 − 1（进行中周期含最新收盘）。
+- **量变** = 本周期**日均**成交量 / 上一周期日均成交量 − 1（日均口径，进行中周期与完整周期公平比较）。
+- 上一周期缺失（上市不足两周期）→ 该位 `None` → 卡片显示「—」（不补零）。
+- 单侧日K失败 → 该侧省略，另一侧与其余卡照常（组级降级）；`ah_vp` 全失败 → 该卡整省略。
+
+### 档位收敛（推送）
+
+`level 0` = 只出**季**；`level 1` = +**月**；`level 2` = +**周**（对子与 A/H 两侧始终全展示）。
+页面全量三周期。可调：`SINA_AH_TOP_N` 未开 env——对数写死 `AH_TOP_N = 3`（变更需过探针）。
 
 ## 市场透视（新浪财经 MCP，七个红圈工具）
 
@@ -113,5 +148,7 @@
 ## 历史
 
 - 2026-12-13：栏目上线（探针实测契约 → `sina_feeds.py` → 页面 / 推送 / API）。
+- 2026-12-13：**A+H 量价上线，替换 hq「重要指标」卡**（`sina_feeds.py` 下线；
+  日K三轮探针 → `ah_vp` 组 → 第一张卡 / `/api/sina` 总报告）。
 - 2026-12-13：市场透视上线（MCP 探针两轮 → `sina_mcp_feeds.py` 七红圈工具 →
   第二张卡 / `/api/sina` 的 `mcp` 字段；`sina_token` 真实用途确认为 MCP 鉴权）。

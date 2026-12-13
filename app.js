@@ -1344,66 +1344,56 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   load();
 })();
 
-/* 新浪财经 · 重要指标：server.py 可用时用 /api/sina 覆盖；静态托管保留骨架与口径说明。 */
+/* 新浪财经（新浪 MCP 总报告）：A+H 量价（ah_vp，替换原重要指标卡）+ 市场透视；
+   server.py 可用时用 /api/sina 覆盖，静态托管保留骨架与口径说明。 */
 (function(){
-  const box=document.getElementById('sinaIndicators');
-  const summaryEl=document.getElementById('sinaSummary');
+  const ahBox=document.getElementById('sinaAhList');
+  const mcpBox=document.getElementById('sinaMcpList');
+  const ahSummary=document.getElementById('sinaAhSummary');
+  const mcpSummary=document.getElementById('sinaMcpSummary');
   const pillEl=document.getElementById('sinaPill');
-  if(!box) return;
+  if(!ahBox && !mcpBox) return;
   function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-  function pctBit(pct){
-    if(typeof pct!=='number'||!isFinite(pct)) return '';
-    const arrow=pct>0?'↑':(pct<0?'↓':'·');
-    return ` ${arrow} ${pct>0?'+':''}${pct.toFixed(2)}%`;
-  }
-  function line(label,rows,withPct){
-    if(!rows||!rows.length) return '';
-    const bits=rows.map(r=>{
-      const value=(typeof r.price==='number')?r.price:r.value;
-      const text=(typeof value==='number'&&isFinite(value))
-        ?(r.date?value.toFixed(4):value.toFixed(2)):'—';
-      const tail=withPct?pctBit(r.pct):(r.date?`（${esc(r.date)}）`:'');
-      return `${esc(r.name||'')} ${text}${tail}`;
-    }).join(' · ');
-    return `<li class="radar-item"><b>${esc(label)}</b> ${bits}</li>`;
-  }
-  async function load(){
-    if(typeof isGithubPages!=='undefined' && isGithubPages) return;
-    try{
-      const res=await fetch('api/sina');
-      if(!res.ok) return;
-      const data=await res.json();
-      if(!data||!data.ok) return;
-      if(pillEl){
-        pillEl.textContent=`${data.n||0} 项 · 拉取 ${data.pulled_at||'—'} · 新浪财经`;
-      }
-      if(summaryEl){
-        summaryEl.innerHTML=`重要指标 <mark class="num">${data.n||0}</mark> 项`
-          +`（A 股 ${(data.ashare||[]).length} · 全球 ${(data.global||[]).length} · 汇率 ${(data.fx||[]).length}，拉取 ${esc(data.pulled_at||'—')}）。`
-          +`指数涨跌为接口契约字段；汇率只报当前值与日期，不算涨跌。`;
-      }
-      box.innerHTML=line('A股',data.ashare,true)
-        +line('全球',data.global,true)
-        +line('汇率',data.fx,false);
-      renderMcp(data.mcp);
-    }catch(e){ /* 静态托管 / 离线：保留骨架 */ }
-  }
+  function pctText(v){ return (typeof v==='number'&&isFinite(v))?(v>0?'+':'')+v.toFixed(2)+'%':'—'; }
   function money(v,signed){
     const a=Math.abs(v), s=(signed?(v>=0?'+':'-'):'');
     if(a>=1e8) return s+(a/1e8).toFixed(2)+'亿';
     if(a>=1e4) return s+(a/1e4).toFixed(2)+'万';
     return s+a.toFixed(0);
   }
+  function renderAh(rep){
+    if(!ahBox||!rep||!rep.ah_vp||!rep.ah_vp.pairs) return;
+    const ah=rep.ah_vp;
+    if(ahSummary){
+      ahSummary.innerHTML=`A+H 量价 <mark class="num">${ah.n_pairs||ah.pairs.length}</mark> 对`
+        +`（周 / 月 / 季，拉取 ${esc(rep.pulled_at||'—')}，前复权日K聚合）：`
+        +`涨跌幅=周期末收盘环比；量变=日均成交量环比；缺数「—」不补零。`;
+    }
+    const grans=[['week','周'],['month','月'],['quarter','季']];
+    let html='';
+    for(const pair of ah.pairs){
+      const name=esc(pair.name||'');
+      for(const [sk,sl] of [['a','A'],['h','H']]){
+        const data=pair[sk];
+        if(!data) continue;
+        const bits=grans.map(([g,gl])=>{
+          const m=data[g];
+          if(!m||typeof m.pct!=='number') return gl+' —';
+          let t=`${gl} ${pctText(m.pct)}`;
+          if(typeof m.vol_pct==='number') t+=`（量${pctText(m.vol_pct)}）`;
+          return t;
+        });
+        html+=`<li class="radar-item"><b>${name}·${sl}</b> ${bits.join(' · ')}</li>`;
+      }
+    }
+    if(html) ahBox.innerHTML=html;
+  }
   function renderMcp(mcp){
-    const box2=document.getElementById('sinaMcpList');
-    if(!box2||!mcp||!mcp.ok) return;
-    const sum=document.getElementById('sinaMcpSummary');
-    const pill=document.getElementById('sinaPill');
-    if(sum){
-      sum.innerHTML=`市场透视 <mark class="num">${mcp.n||0}</mark> 组`
+    if(!mcpBox||!mcp||!mcp.ok) return;
+    if(mcpSummary){
+      mcpSummary.innerHTML=`市场透视 <mark class="num">${mcp.n||0}</mark> 组`
         +`（新浪 MCP 七工具，拉取 ${esc(mcp.pulled_at||'—')}）：涨跌分布 / 热搜热度 / 重大事项 / 信披考评 / 美股资金；单组失败整组省略。`;
     }
-    if(pill&&mcp.n) pill.textContent=`重要指标 + 市场透视 ${mcp.n} 组 · 拉取 ${mcp.pulled_at||'—'}`;
     let html='';
     const cb=mcp.cn_breadth;
     if(cb){
@@ -1443,7 +1433,21 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       html+=`<li class="radar-item"><b>美股资金</b> ${esc(f.symbol||'')} `
         +bits.join(' · ')+`（${esc(f.date||'')}）</li>`;
     }
-    if(html) box2.innerHTML=html;
+    if(html) mcpBox.innerHTML=html;
+  }
+  async function load(){
+    if(typeof isGithubPages!=='undefined' && isGithubPages) return;
+    try{
+      const res=await fetch('api/sina');
+      if(!res.ok) return;
+      const data=await res.json();
+      if(!data||!data.ok) return;
+      if(pillEl){
+        pillEl.textContent=`A+H 量价 + 市场透视 ${data.n||0} 组 · 拉取 ${data.pulled_at||'—'}`;
+      }
+      renderAh(data);
+      renderMcp(data);
+    }catch(e){ /* 静态托管 / 离线：保留骨架 */ }
   }
   load();
 })();
