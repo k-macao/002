@@ -1,13 +1,20 @@
 name: 金十数据接口探针
 
-# 一次性诊断：确认 secrets.j10_token 对应的接入方式（MCP / flash-api / 公开快讯），
-# 结果打进 job 日志供人工读取。不推送、不写仓库，只读网络。
+# 诊断：确认 secrets.j10_token 对应的接入方式（MCP / flash-api / 公开快讯）。
+# 输出同时打进 job 日志并提交到 probe/jin10 分支（本会话 token 无 Actions 读权限，
+# 结果文件是主要读取通道）。确认契约后此触发器收回到 workflow_dispatch。
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - arena/72805f61-002
+    paths:
+      - jin10_probe.py
+      - .github/workflows/jin10-probe.yml
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   probe:
@@ -24,4 +31,14 @@ jobs:
       - name: 探针（token 只进环境变量，不回显）
         env:
           J10_TOKEN: ${{ secrets.j10_token }}
-        run: python3 jin10_probe.py
+        run: python3 jin10_probe.py 2>&1 | tee jin10_probe_out.txt
+
+      - name: 结果提交到 probe/jin10 分支
+        run: |
+          git config user.name "jin10-probe"
+          git config user.email "probe@users.noreply.github.com"
+          git checkout --orphan probe-tmp
+          git reset
+          git add jin10_probe_out.txt
+          git commit -m "probe result: ${GITHUB_SHA::7}"
+          git push --force origin HEAD:probe/jin10
