@@ -1,0 +1,19 @@
+PROBE:env token_present=True len=32
+PROBE:init[mcp_http] status=200 session=True ctype=application/json len=212
+PROBE:tools[mcp_http] status=200 len=36027
+PROBE:tools count=75
+PROBE:tools saved 75 -> sina_mcp_tools.txt
+PROBE:cn_updown OK tool=cnMarketUpdownDistribution len=486
+PROBE:us_updown OK tool=usMarketStatisticsUpdown len=274
+PROBE:hk_hot OK tool=hkStockHotBoard len=2504
+PROBE:global_hot OK tool=globalStockHotBoard len=5552
+PROBE:major_events OK tool=globalStockMajorEvents len=3522
+PROBE:disclosure OK tool=cnStockRatingHistory len=396
+PROBE:us_moneyflow OK tool=usTradingFundFlow1Day len=60560
+PROBE:kline_cn OK tool=globalStockKlineDaily len=17399
+PROBE:kline_hk OK tool=globalStockKlineDaily len=17355
+PROBE:kline_cn_601988 OK tool=globalStockKlineDaily len=17397
+PROBE:kline_hk_03988 OK tool=globalStockKlineDaily len=17330
+PROBE:kline_cn_601939 OK tool=globalStockKlineDaily len=17776
+PROBE:kline_hk_00939 OK tool=globalStockKlineDaily len=17474
+PROBE:done

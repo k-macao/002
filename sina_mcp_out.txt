@@ -1,0 +1,20 @@
+PROBE:endpoint[mcp_http] https://mcp.finance.sina.com.cn/mcp-http session=True
+PROBE:tools_total=75
+TARGET:cn_updown OK tool=cnMarketUpdownDistribution args={} len=486
+TARGET:us_updown OK tool=usMarketStatisticsUpdown args={} len=274
+TARGET:hk_hot OK tool=hkStockHotBoard args={} len=2504
+TARGET:global_hot OK tool=globalStockHotBoard args={"type": "d", "num": "10"} len=5552
+TARGET:major_events OK tool=globalStockMajorEvents args={"market": "0", "symbols": "", "pageSize": "10"} len=3522
+TARGET:disclosure OK tool=cnStockRatingHistory args={"symbol": "sz000002", "page": "1", "num": "5"} len=396
+TARGET:us_moneyflow OK tool=usTradingFundFlow1Day args={"symbol": "AAPL"} len=60560
+TARGET:kline_cn OK tool=globalStockKlineDaily args={"market": "cn", "symbol": "sh601398", "num": "140", "fq_type": "qfq"} len=17399
+TARGET:kline_hk OK tool=globalStockKlineDaily args={"market": "hk", "symbol": "01398", "num": "140", "fq_type": "qfq"} len=17355
+TARGET:kline_cn_601988 OK tool=globalStockKlineDaily args={"market": "cn", "symbol": "sh601988", "num": "140", "fq_type": "qfq"} len=17397
+TARGET:kline_hk_03988 OK tool=globalStockKlineDaily args={"market": "hk", "symbol": "03988", "num": "140", "fq_type": "qfq"} len=17330
+TARGET:kline_cn_601939 OK tool=globalStockKlineDaily args={"market": "cn", "symbol": "sh601939", "num": "140", "fq_type": "qfq"} len=17776
+TARGET:kline_hk_00939 OK tool=globalStockKlineDaily args={"market": "hk", "symbol": "00939", "num": "140", "fq_type": "qfq"} len=17474
+
+==== init/tools raw ====
+== init[mcp_http] https://mcp.finance.sina.com.cn/mcp-http status=200 session=mcp-session-5d564644-9626-47b3-84aa-a8daa3ef5cb4 ==
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"prompts":{"listChanged":true},"tools":{"listChanged":true}},"serverInfo":{"name":"sinafinance-mcpserver-sse","version":"1.0.0"}}}
+

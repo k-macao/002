@@ -1,0 +1,2 @@
+# tool=usMarketStatisticsUpdown args={}
+{"code":0,"message":"","result":{"data":{"down_0_2":1396,"down_10":251,"down_2_5":855,"down_5_7":233,"down_7_10":204,"fall":"2939","ping":"868","rise":"2803","time":"Dec 11 07:09PM EST","up_0_2":1495,"up_10":203,"up_2_5":796,"up_5_7":191,"up_7_10":118},"status":{"code":0}}}

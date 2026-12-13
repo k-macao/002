@@ -1,0 +1,3 @@
+# tool=cnMarketUpdownDistribution args={}
+结果：var hq_str_zdp_updown="4674043,2026-12-11,42,51,70,775,2021,186,1676,704,81,43,7,15:01:05";
+  结果组成定义：{"type": "object", "properties": {"平": {"type": "string", "description": "平的计算公式，等于flat"}, "涨": {"type": "string", "description": "涨的计算公式，等于up10+up710+up57+up25+up02"}, "跌": {"type": "string", "description": "跌的计算公式，等于down10+down710+down57+down25+down02"}, "zdp_updown": {"type": "string", "description": "包含id、日期、各涨跌平区间数量、交易时间等信息的字符串，格式如'132564(id),2020-07-15(日期),48(up10),...'"}}}
