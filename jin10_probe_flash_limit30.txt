@@ -1,0 +1,3 @@
+event: message
+data: {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"validating \"arguments\": validating root: unexpected additional properties [\"limit\"]"}],"isError":true}}
+
