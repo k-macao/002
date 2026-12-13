@@ -525,6 +525,11 @@
         <ul class="radar-items" id="sinaIndicators"></ul>
         <div class="insight-foot" data-meta="1"><span>A 股 / 全球指数带涨跌为接口契约字段（与日 K 昨收交叉验证一致）；汇率只报当前值与日期——涨跌字段未验证，不算。缺数如实写「—」，不补零。仅作观察，不构成投资建议。实时结果见 <code>/api/sina</code>。</span></div>
       </article>
+      <article class="insight-card" id="sinaMcpCard">
+        <p class="quant-summary" id="sinaMcpSummary">市场透视（新浪财经 MCP 七工具，<code>SINA_TOKEN</code> → <code>X-Auth-Token</code> 会话鉴权）：A股/美股涨跌分布、A股热搜、港股热度、重大事项、信披考评、美股资金。server.py 可用时从 <code>/api/sina</code> 的 <code>mcp</code> 字段读取实时结果；单组失败整组省略（组级降级）。</p>
+        <ul class="radar-items" id="sinaMcpList"></ul>
+        <div class="insight-foot" data-meta="1"><span>A股分布字段序按接口 schema「up10」首位 + 围绕平盘对称推断，涨/平/跌总数自洽；美股资金只报可自证的合计口径（成交额 / 净流入=Σ流入−Σ流出 / 笔数），不标注小单大单分档（无文档可证，不猜）。热榜为天级口径。仅作观察，不构成投资建议。</span></div>
+      </article>
     </section>
 
     <section class="pixel-section" id="heatmapSection">

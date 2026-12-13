@@ -517,6 +517,12 @@ class SinaEndpointTest(unittest.TestCase):
             data = json.loads(raw)
             for key in ("ok", "n", "source", "ashare", "global", "fx"):
                 self.assertIn(key, data)
+            # 市场透视（MCP）随行：测试环境无 SINA_TOKEN → ok False 如实带 error
+            mcp = data.get("mcp")
+            self.assertIsInstance(mcp, dict)
+            self.assertIn("ok", mcp)
+            if not mcp.get("ok"):
+                self.assertTrue(mcp.get("error"))
             if data["ok"]:
                 self.assertGreater(data["n"], 0)
                 self.assertIsInstance(data["ashare"], list)

@@ -1385,7 +1385,65 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       box.innerHTML=line('A股',data.ashare,true)
         +line('全球',data.global,true)
         +line('汇率',data.fx,false);
+      renderMcp(data.mcp);
     }catch(e){ /* 静态托管 / 离线：保留骨架 */ }
+  }
+  function money(v,signed){
+    const a=Math.abs(v), s=(signed?(v>=0?'+':'-'):'');
+    if(a>=1e8) return s+(a/1e8).toFixed(2)+'亿';
+    if(a>=1e4) return s+(a/1e4).toFixed(2)+'万';
+    return s+a.toFixed(0);
+  }
+  function renderMcp(mcp){
+    const box2=document.getElementById('sinaMcpList');
+    if(!box2||!mcp||!mcp.ok) return;
+    const sum=document.getElementById('sinaMcpSummary');
+    const pill=document.getElementById('sinaPill');
+    if(sum){
+      sum.innerHTML=`市场透视 <mark class="num">${mcp.n||0}</mark> 组`
+        +`（新浪 MCP 七工具，拉取 ${esc(mcp.pulled_at||'—')}）：涨跌分布 / 热搜热度 / 重大事项 / 信披考评 / 美股资金；单组失败整组省略。`;
+    }
+    if(pill&&mcp.n) pill.textContent=`重要指标 + 市场透视 ${mcp.n} 组 · 拉取 ${mcp.pulled_at||'—'}`;
+    let html='';
+    const cb=mcp.cn_breadth;
+    if(cb){
+      html+=`<li class="radar-item"><b>A股涨跌</b> 上涨${cb.up} · 平盘${cb.flat} · 下跌${cb.down}（共${cb.total} · ${esc(cb.date||'')}）`
+        +` · ≥10%区间${cb.up_extreme}家 / ≤-10%区间${cb.down_extreme}家</li>`;
+    }
+    const ub=mcp.us_breadth;
+    if(ub){
+      html+=`<li class="radar-item"><b>美股涨跌</b> 涨${ub.rise} · 平${ub.ping} · 跌${ub.fall}（${esc(ub.time||'')}）`
+        +` · ≥10% ${ub.up_extreme} / ≤-10% ${ub.down_extreme}</li>`;
+    }
+    if(mcp.cn_hot&&mcp.cn_hot.length){
+      html+=`<li class="radar-item"><b>A股热搜·热度</b> `
+        +mcp.cn_hot.map(r=>`${esc(r.name)}${typeof r.pv==='number'?' '+r.pv:''}`).join(' · ')+`</li>`;
+    }
+    if(mcp.hk_hot&&mcp.hk_hot.length){
+      html+=`<li class="radar-item"><b>港股热度</b> `
+        +mcp.hk_hot.map(r=>{
+          let t='';
+          if(typeof r.pct==='number'){const a=r.pct>0?'↑':(r.pct<0?'↓':'·');
+            t=` ${a} ${r.pct>0?'+':''}${r.pct.toFixed(2)}%`;}
+          return esc(r.name)+t;
+        }).join(' · ')+`</li>`;
+    }
+    if(mcp.events&&mcp.events.items&&mcp.events.items.length){
+      html+=`<li class="radar-item"><b>重大事项</b> ${esc(mcp.events.date||'')}：`
+        +mcp.events.items.map(i=>esc(i.name)+(i.title?' '+esc(i.title):'')).join(' · ')+`</li>`;
+    }
+    if(mcp.rating&&mcp.rating.years&&mcp.rating.years.length){
+      html+=`<li class="radar-item"><b>信披考评</b> ${esc(mcp.rating.symbol||'')} `
+        +mcp.rating.years.map(y=>`${esc(y.year)} ${esc(y.level)}${esc(y.descrip)}`).join(' · ')+`</li>`;
+    }
+    if(mcp.us_flow){
+      const f=mcp.us_flow;
+      const bits=[`成交额${money(f.amount,false)}`,`净流入${money(f.net,true)}`];
+      if(typeof f.transcnt==='number') bits.push((f.transcnt/1e4).toFixed(1)+'万笔');
+      html+=`<li class="radar-item"><b>美股资金</b> ${esc(f.symbol||'')} `
+        +bits.join(' · ')+`（${esc(f.date||'')}）</li>`;
+    }
+    if(html) box2.innerHTML=html;
   }
   load();
 })();
