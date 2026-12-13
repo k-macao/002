@@ -52,6 +52,14 @@ TARGETS = [
     # 二轮修正：必填字段名是 symbol
     ("us_moneyflow", ["美股", "资金"],
      [{"symbol": "AAPL"}, {"symbol": "TSLA"}, {"symbol": "NVDA"}]),
+    # 三轮（A+H 量价）：日K工具实测——num=140（约两季度）能否一次取回、
+    # 字段名与排序；A/H 两侧各一探（对子宇宙复用 ah_pairs.PAIRS 的 tx/h 代码）
+    ("kline_cn", ["全市场股票日K"],
+     [{"market": "cn", "symbol": "sh601398", "num": "140", "fq_type": "qfq"},
+      {"market": "cn", "symbol": "sh601398", "num": "140"}]),
+    ("kline_hk", ["全市场股票日K"],
+     [{"market": "hk", "symbol": "01398", "num": "140", "fq_type": "qfq"},
+      {"market": "hk", "symbol": "01398", "num": "140"}]),
 ]
 
 
