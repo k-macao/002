@@ -145,6 +145,34 @@
   `n` = 存活组数）；全部失败 → `ok:false`。推送与页面整卡省略规则同指标卡。
 - 进程内 300s 缓存（成功与失败都缓存）。
 
+## 按 MSML alpha-lab 结构的显示内容（2026-12-13 重构）
+
+栏目代码按 `k-macao/MSML → projects/alpha-lab` 的结构方法改造——**数据与口径
+不变，显示内容结构化**（对应 alpha-lab `MetricConfig` 管道到前端 dd3d493）：
+
+- **`sina_adapter.py`（唯一事实源）**：`MetricConfig`（display_name/unit/
+  decimals/direction/extract_key）+ `ToolSpec` 注册表（工具名/实测参数/
+  parser 键/卡片/标签/取数顺序/卡内顺序/档位/行模板/组 TTL）+ 加载自校验
+  （缺字段、重复键、非法 level 启动即抛）。周期（周/月/季档位 2/1/0）与
+  A/H 侧标签同在 adapter。
+- **engine（`sina_mcp_feeds.py`）**：`plan()`/`PARSERS` 由注册表驱动；
+  **按组 TTL** 组缓存（单次组 300s、`ah_vp` 43200s，日K 按 as_of 收敛）+
+  **fetch 预算**（单轮 ≤13 = 7 单次 + 6 日K）+ supervisor
+  `health{degraded, probe_needed, consecutive}`（连续失败 ≥2 或 playbook
+  未覆盖 → 建议探针）。`overview()` 增加 `force`、报告携带 `display_config`
+  与 `health`；对外组形状与失败语义不变。
+- **渲染**：`sources.py` 与 `app.js` 的标签/行模板/精度改读
+  `/api/sina` 的 `display_config`（缺配置回退原字面量 → 输出逐字节一致）。
+- **`sina_verify.py`（Builder/Critic/Tester，零 LLM）**：Critic 独立代码路径
+  重算量价周期/分布/资金净流入，与 Builder 解析器逐件比对；`critic_report`
+  报告不变式（n 自洽、分布求和、health=errors、配置覆盖、数值域）。
+  CLI：`python3 sina_verify.py`（默认跑 `fixtures/sina/` 13 件真实载荷）。
+- **`fixtures/sina/`**：2026-12-13 探针（probe/sina-mcp）13 件工具载荷存档
+  （`# tool=... args=...` 溯源头保留，解析前剥离）。
+- **`docs/sina_playbook.jsonl`（Phase3 知识累积）**：12 条已确认契约
+  （传输/参数/字段口径），覆盖全部 8 组；探针 `sina_mcp_probe.py` 启动先读
+  playbook 再打点。
+
 ## 历史
 
 - 2026-12-13：栏目上线（探针实测契约 → `sina_feeds.py` → 页面 / 推送 / API）。
@@ -152,3 +180,5 @@
   日K三轮探针 → `ah_vp` 组 → 第一张卡 / `/api/sina` 总报告）。
 - 2026-12-13：市场透视上线（MCP 探针两轮 → `sina_mcp_feeds.py` 七红圈工具 →
   第二张卡 / `/api/sina` 的 `mcp` 字段；`sina_token` 真实用途确认为 MCP 鉴权）。
+- 2026-12-13：按 MSML alpha-lab 结构重构显示内容（`sina_adapter.py` 注册表 +
+  `display_config` 管道 + `sina_verify.py` 双路径校验 + playbook；数据/文案不变）。

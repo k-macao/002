@@ -322,5 +322,215 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(m.main([]), 0)
 
 
+class AdapterRegistryTest(unittest.TestCase):
+    """sina_adapter：注册表自校验 + 显示配置（alpha-lab MetricConfig 契约）。"""
+
+    def test_validate_and_orders(self):
+        import sina_adapter as sa
+        sa.ADAPTER.validate()                      # 缺字段/重复键即抛
+        keys = [spec.key for spec in sa.ADAPTER.specs]
+        self.assertEqual(keys, ["cn_breadth", "us_breadth", "hk_hot", "cn_hot",
+                                "events", "rating", "us_flow", "ah_vp"])
+        self.assertEqual([s.key for s in sa.ADAPTER.card_specs("mcp")],
+                         ["cn_breadth", "us_breadth", "cn_hot", "hk_hot",
+                          "events", "rating", "us_flow"])
+        self.assertEqual([s.key for s in sa.ADAPTER.multi_specs()], ["ah_vp"])
+
+    def test_display_config_byte_anchors(self):
+        """显示内容结构化：标签/模板/精度逐字节 = 上线版硬编码。"""
+        import sina_adapter as sa
+        dc = sa.ADAPTER.display_config()
+        self.assertEqual(dc["cn_breadth"]["label"], "A股涨跌")
+        self.assertEqual(dc["us_breadth"]["label"], "美股涨跌")
+        self.assertEqual(dc["cn_hot"]["label"], "A股热搜·热度")
+        self.assertEqual(dc["hk_hot"]["label"], "港股热度")
+        self.assertEqual(dc["events"]["label"], "重大事项")
+        self.assertEqual(dc["rating"]["label"], "信披考评")
+        self.assertEqual(dc["us_flow"]["label"], "美股资金")
+        self.assertEqual(dc["ah_vp"]["label"], "A+H 量价")
+        self.assertEqual(dc["cn_breadth"]["templates"]["row"],
+                         "上涨{up} · 平盘{flat} · 下跌{down}"
+                         "（共{total} · {date}）")
+        self.assertEqual(dc["cn_breadth"]["templates"]["extreme"],
+                         " · ≥10%区间{up_extreme}家 / ≤-10%区间{down_extreme}家")
+        self.assertEqual(dc["us_breadth"]["templates"]["row"],
+                         "涨{rise} · 平{ping} · 跌{fall}（{time}）")
+        self.assertEqual(dc["ah_vp"]["metrics"]["pct"]["decimals"], 2)
+        self.assertEqual(dc["cn_breadth"]["metrics"]["up"]["unit"], "家")
+        self.assertEqual({p["key"]: p["level"] for p in dc["periods"]},
+                         {"week": 2, "month": 1, "quarter": 0})
+        self.assertEqual(dc["sides"], [{"key": "a", "label": "A"},
+                                       {"key": "h", "label": "H"}])
+        # 档位收敛：level0 仅季、1 加月、2 加周（sources 按此取周期）
+        for level, want in ((0, ["quarter"]), (1, ["month", "quarter"]),
+                            (2, ["week", "month", "quarter"])):
+            grans = [(k, lab) for k, lab in sa.ADAPTER.periods
+                     if sa.ADAPTER.period_level[k] <= level]
+            grans.sort(key=lambda kv: -sa.ADAPTER.period_level[kv[0]])
+            self.assertEqual([k for k, _ in grans], want)
+
+    def test_plan_and_parsers_registry(self):
+        plan = m.plan()
+        self.assertEqual([key for key, *_ in plan],
+                         ["cn_breadth", "us_breadth", "hk_hot", "cn_hot",
+                          "events", "rating", "us_flow"])
+        tools = {key: tool for key, tool, *_ in plan}
+        self.assertEqual(tools["cn_breadth"], "cnMarketUpdownDistribution")
+        self.assertEqual(tools["us_flow"], "usTradingFundFlow1Day")
+        args = {key: a for key, _, a, _ in plan}
+        self.assertEqual(args["cn_hot"], {"type": "d", "num": "10"})
+        self.assertEqual(args["events"],
+                         {"market": "0", "symbols": "", "pageSize": "10"})
+        self.assertEqual(args["rating"]["symbol"], "sz000002")
+        self.assertEqual(args["us_flow"]["symbol"], "AAPL")
+        for key, tool, a, parse in plan:
+            self.assertTrue(callable(parse), key)
+        # 注册表 parser 键与单次组一一对应（ah_vp 为多调用组单列）
+        import sina_adapter as sa
+        for spec in sa.ADAPTER.single_specs():
+            self.assertIn(spec.parser, m.PARSERS)
+        self.assertIsNone(m.PARSERS["ah_vp"])
+
+    def test_playbook_covers_all_groups(self):
+        import sina_adapter as sa
+        covered = sa.playbook_covered_groups()
+        for spec in sa.ADAPTER.specs:
+            self.assertIn(spec.key, covered, f"playbook 未覆盖 {spec.key}")
+        entries = sa.load_playbook()
+        self.assertGreaterEqual(len(entries), 8)
+        for entry in entries:
+            self.assertIn(entry.get("status"), ("confirmed", "inferred"))
+            self.assertTrue(entry.get("finding"))
+
+    def test_fetch_budget(self):
+        import sina_adapter as sa
+        # 7 单次 + 3 对 × 2 侧日K = 13
+        self.assertGreaterEqual(sa.ADAPTER.fetch_budget,
+                                len(sa.ADAPTER.single_specs()) + 6)
+
+
+class PerGroupCacheAndSupervisorTest(unittest.TestCase):
+    """按组 TTL（组缓存）与 supervisor health（degraded/probe_needed）。"""
+
+    def setUp(self):
+        m.clear_cache()
+        self._orig = m.POST_JSON
+        os.environ.pop(m.TOKEN_ENV, None)
+
+    def tearDown(self):
+        m.POST_JSON = self._orig
+        m.clear_cache()
+        os.environ.pop(m.TOKEN_ENV, None)
+
+    @staticmethod
+    def _tool_calls(fake):
+        return len([c for c in fake.calls
+                    if c[0].get("method") == "tools/call"])
+
+    def test_group_cache_reuses_within_ttl(self):
+        fake = make_post()
+        m.POST_JSON = fake
+        os.environ[m.TOKEN_ENV] = "t" * 32
+        first = m.overview()
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(self._tool_calls(fake), 13)   # 7 单次 + 6 日K
+        second = m.overview()                          # TTL 内：组全复用
+        self.assertTrue(second["ok"])
+        self.assertEqual(self._tool_calls(fake), 13)
+        third = m.overview(force=True)                 # force 绕过组缓存
+        self.assertTrue(third["ok"])
+        self.assertEqual(self._tool_calls(fake), 26)
+
+    def test_ah_group_ttl_expiry_refetches_only_klines(self):
+        fake = make_post()
+        m.POST_JSON = fake
+        os.environ[m.TOKEN_ENV] = "t" * 32
+        m.overview()
+        before = self._tool_calls(fake)
+        # 回拨 ah_vp 组缓存过期（12h TTL），单次组仍新鲜
+        at, value = m._GROUP_CACHE["ah_vp"]
+        m._GROUP_CACHE["ah_vp"] = (at - 43201.0, value)
+        report = m.overview()
+        self.assertTrue(report["ok"])
+        self.assertEqual(self._tool_calls(fake), before + 6)  # 仅日K
+
+    def test_health_degraded_and_probe_needed(self):
+        fake = make_post(fail_tools=("globalStockKlineDaily",))
+        m.POST_JSON = fake
+        os.environ[m.TOKEN_ENV] = "t" * 32
+        first = m.overview()
+        self.assertIn("ah_vp", first["errors"])
+        health = first["health"]
+        self.assertEqual(health["degraded"], ["ah_vp"])
+        # playbook 已覆盖 ah_vp → 首败不升级；连续两败 → 建议探针
+        self.assertNotIn("ah_vp", health["probe_needed"])
+        second = m.overview()
+        self.assertIn("ah_vp", second["health"]["probe_needed"])
+        self.assertEqual(second["health"]["consecutive"]["ah_vp"], 2)
+        # 成功组连续失败计数清零
+        self.assertEqual(second["health"]["consecutive"]["cn_breadth"], 0)
+        self.assertIn("display_config", second)
+
+    def test_report_always_carries_display_config(self):
+        fake = make_post()
+        m.POST_JSON = fake
+        os.environ[m.TOKEN_ENV] = "t" * 32
+        report = m.overview()
+        dc = report["display_config"]
+        self.assertEqual(dc["cn_breadth"]["label"], "A股涨跌")
+        self.assertEqual([p["key"] for p in dc["periods"]],
+                         ["week", "month", "quarter"])
+
+
+class CriticTest(unittest.TestCase):
+    """Builder/Critic 对抗（sina_verify）：独立重算 + 报告不变式。"""
+
+    def test_fixtures_dual_path_clean(self):
+        import sina_verify
+        self.assertEqual(sina_verify.critic_fixtures(), [])
+
+    def test_report_invariants_pass(self):
+        import sina_verify
+        fake = make_post()
+        m.POST_JSON = fake
+        os.environ[m.TOKEN_ENV] = "t" * 32
+        m.clear_cache()
+        try:
+            report = m.overview()
+            self.assertEqual(sina_verify.critic_report(report), [])
+        finally:
+            m.POST_JSON = self._orig if hasattr(self, "_orig") else m.POST_JSON
+            m.clear_cache()
+            os.environ.pop(m.TOKEN_ENV, None)
+
+    def test_critic_catches_mutations(self):
+        import sina_verify
+        fake = make_post()
+        m.POST_JSON = fake
+        os.environ[m.TOKEN_ENV] = "t" * 32
+        m.clear_cache()
+        try:
+            report = m.overview()
+        finally:
+            m.clear_cache()
+            os.environ.pop(m.TOKEN_ENV, None)
+        # 1) 分布求和被改坏 → 必须抓到
+        mutated = json.loads(json.dumps(report))
+        mutated["cn_breadth"]["up"] += 1
+        findings = sina_verify.critic_report(mutated)
+        self.assertTrue(any("up+flat+down" in f for f in findings), findings)
+        # 2) health 与 errors 脱钩 → 必须抓到（注入幽灵 degraded 键）
+        mutated = json.loads(json.dumps(report))
+        mutated["health"]["degraded"] = ["cn_breadth"]
+        findings = sina_verify.critic_report(mutated)
+        self.assertTrue(any("degraded" in f for f in findings), findings)
+        # 3) display_config 缺组 → 必须抓到
+        mutated = json.loads(json.dumps(report))
+        del mutated["display_config"]["cn_breadth"]
+        findings = sina_verify.critic_report(mutated)
+        self.assertTrue(any("missing cn_breadth" in f for f in findings),
+                        findings)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

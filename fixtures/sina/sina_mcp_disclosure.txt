@@ -1,0 +1,2 @@
+# tool=cnStockRatingHistory args={"symbol": "sz000002", "page": "1", "num": "5"}
+{"data":[{"graph_data":[],"level":"C","level_descrip":"合格","year_span":"2025"},{"graph_data":[],"level":"B","level_descrip":"良好","year_span":"2024"},{"graph_data":[],"level":"A","level_descrip":"优秀","year_span":"2023"},{"graph_data":[],"level":"A","level_descrip":"优秀","year_span":"2022"},{"graph_data":[],"level":"A","level_descrip":"优秀","year_span":"2021"}],"status":{"code":0,"msg":"success"}}

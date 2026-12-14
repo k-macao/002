@@ -27,6 +27,8 @@ GET  /api/ah 「A+H 溢价看板」30 对 AH 现价与折溢价（模块内 900s
 GET  /api/jin10 「金十快讯」实时快讯流（J10_TOKEN → MCP，公开快讯兜底，300s 缓存）
 GET  /api/sina 新浪财经 MCP 总报告：A+H 量价（ah_vp，日K周/月/季聚合）
     + 市场透视七工具（SINA_TOKEN → X-Auth-Token；组级降级，300s 缓存）
+    + display_config（sina_adapter 显示配置管道，前端动态渲染）
+    + health（supervisor：degraded/probe_needed/consecutive）
      方法来自 github.com/susumr/radar-dashboard；?format=prompt 直接给任意大模型复用。
 GET  /api/deepseek/status 配置自检（不泄漏 Key）
 GET  /api/search?q=...&count=10&need_content=0 全网搜索
@@ -349,7 +351,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, report)
         if path == "/api/sina":
             # 新浪财经 MCP 总报告：A+H 量价（ah_vp）+ 市场透视七组。
-            # SINA_TOKEN → X-Auth-Token 会话鉴权；模块内 300s 缓存；
+            # SINA_TOKEN → X-Auth-Token 会话鉴权；报告 300s + 按组 TTL 缓存；
+            # 直返含 display_config（前端标签/模板/精度）与 health（探针建议）；
             # 无 token / 全组失败 → ok=False 如实返回，页面整段省略。
             try:
                 report = sina_mcp_feeds.overview_report()

@@ -518,6 +518,14 @@ class SinaEndpointTest(unittest.TestCase):
             # 新浪 MCP 总报告：A+H 量价（ah_vp）+ 市场透视各组
             for key in ("ok", "n", "pulled_at", "errors"):
                 self.assertIn(key, data)
+            # 显示配置与 supervisor health 由 overview 直返（alpha-lab 管道）
+            for key in ("display_config", "health"):
+                self.assertIn(key, data)
+            dc = data["display_config"]
+            self.assertEqual(dc["cn_breadth"]["label"], "A股涨跌")
+            self.assertEqual(dc["ah_vp"]["metrics"]["pct"]["decimals"], 2)
+            self.assertEqual([p["key"] for p in dc["periods"]],
+                             ["week", "month", "quarter"])
             if data["ok"]:
                 self.assertGreater(data["n"], 0)
                 self.assertIsInstance(data.get("errors"), dict)

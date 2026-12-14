@@ -41,6 +41,8 @@ import re
 import time
 from urllib.request import Request, urlopen
 
+import sina_adapter as _adapter
+
 BASE = "https://mcp.finance.sina.com.cn/mcp-http"
 TOKEN_ENV = "SINA_TOKEN"
 RATING_SYMBOL_ENV = "SINA_RATING_SYMBOL"      # 信披考评标的（默认描述示例 sz000002）
@@ -344,6 +346,19 @@ def _group_us_flow(text: str) -> dict:
             "net": net, "transcnt": int(transcnt) if transcnt else None}
 
 
+# 解析器注册表（alpha-lab Builder 的按键解析；engine 只按键分发）
+PARSERS: dict = {
+    "cn_breadth": _group_cn_breadth,
+    "us_breadth": _group_us_breadth,
+    "hk_hot": lambda t: _group_hot(t, key_pct=True),
+    "cn_hot": lambda t: _group_hot(t, key_pct=False),
+    "events": _group_events,
+    "rating": _group_rating,
+    "us_flow": _group_us_flow,
+    "ah_vp": None,          # 多调用组：_fetch_ah_vp 直接产出（不走 plan 单次循环）
+}
+
+
 def _bucket(day: str, gran: str) -> str:
     """交易日 → 周期桶键：ISO 周 / 月 / 季。"""
     year, month, date = (int(x) for x in day.split("-"))
@@ -453,58 +468,120 @@ def _fetch_ah_vp(session: str, token: str) -> dict:
 
 
 # ---------------------------------------------------------------- 总取数
-def overview() -> dict:
-    """拉七组「市场透视」→ 分组报告（组级降级，永不抛异常）。
+#: 按组缓存：{组键: (at, parsed)}——组级 TTL（ah_vp 日K 12h，其余 300s）
+_GROUP_CACHE: dict = {}
+#: supervisor 观测：连续失败计数（跨轮记忆）；degraded/probe_needed 每轮重算
+_HEALTH: dict = {"consecutive": {}, "degraded": [], "probe_needed": []}
 
-    ``{ok, via, n, pulled_at, cn_breadth, us_breadth, cn_hot, hk_hot,
-       events, rating, us_flow, errors, error}`` —— 缺失组不带键。
+
+def plan() -> list[tuple[str, str, dict, object]]:
+    """取数组：(组键, 工具名, 参数, 解析器)——注册表驱动（sina_adapter.SPECS）。
+
+    顺序 = 注册表 fetch_order（实测语义与 12-13 inline 版逐项一致；
+    rating/us_flow 的 symbol 走环境变量覆盖，见下）。
     """
-    base = {"ok": False, "via": "mcp", "n": 0, "pulled_at": "",
-            "errors": {}, "error": ""}
+    rating_symbol = os.environ.get(RATING_SYMBOL_ENV, "").strip() or "sz000002"
+    usflow_symbol = os.environ.get(USFLOW_SYMBOL_ENV, "").strip() or "AAPL"
+    out = []
+    for spec in _adapter.ADAPTER.single_specs():
+        args = dict(spec.args)
+        if spec.key == "rating":
+            args["symbol"] = rating_symbol
+        elif spec.key == "us_flow":
+            args["symbol"] = usflow_symbol
+        out.append((spec.key, spec.tool, args, PARSERS[spec.parser]))
+    return out
+
+
+def _base() -> dict:
+    return {"ok": False, "via": "mcp", "n": 0, "pulled_at": "",
+            "errors": {}, "error": "",
+            "display_config": _adapter.ADAPTER.display_config(),
+            "health": {"degraded": [], "probe_needed": [], "consecutive": {}}}
+
+
+def overview(force: bool = False) -> dict:
+    """拉全组「市场透视」→ 分组报告（组级降级，永不抛异常）。
+
+    ``{ok, via, n, pulled_at, <各组>, errors, error,
+       display_config, health}`` —— 缺失组不带键。
+
+    - registry 驱动：组清单/参数/解析器来自 sina_adapter（唯一事实源）
+    - 按组 TTL：单次组 300s、ah_vp 43200s（日K 按 as_of 收敛）
+    - fetch 预算：单轮 ≤ adapter.fetch_budget（7 单次 + 6 日K）
+    - ``force=True`` 绕过组缓存（回归/探针用）
+    """
+    base = _base()
     try:
         session, token = _open_session()
     except _McpError as exc:
         base["error"] = str(exc)
         return base
 
-    rating_symbol = os.environ.get(RATING_SYMBOL_ENV, "").strip() or "sz000002"
-    usflow_symbol = os.environ.get(USFLOW_SYMBOL_ENV, "").strip() or "AAPL"
-    plan = [
-        ("cn_breadth", "cnMarketUpdownDistribution", {}, _group_cn_breadth),
-        ("us_breadth", "usMarketStatisticsUpdown", {}, _group_us_breadth),
-        ("hk_hot", "hkStockHotBoard", {},
-         lambda t: _group_hot(t, key_pct=True)),
-        ("cn_hot", "globalStockHotBoard", {"type": "d", "num": "10"},
-         lambda t: _group_hot(t, key_pct=False)),
-        ("events", "globalStockMajorEvents",
-         {"market": "0", "symbols": "", "pageSize": "10"}, _group_events),
-        ("rating", "cnStockRatingHistory",
-         {"symbol": rating_symbol, "page": "1", "num": "5"}, _group_rating),
-        ("us_flow", "usTradingFundFlow1Day", {"symbol": usflow_symbol},
-         _group_us_flow),
-    ]
+    budget = _adapter.ADAPTER.fetch_budget
+    used = 0
     report = dict(base)
-    for key, tool, args, parse in plan:
+    single_keys = [spec.key for spec in _adapter.ADAPTER.single_specs()]
+    ttl_by_key = {spec.key: (spec.group_ttl or CACHE_TTL)
+                  for spec in _adapter.ADAPTER.specs}
+    now = time.time()
+
+    for key, tool, args, parse in plan():
+        cached = _GROUP_CACHE.get(key)
+        if not force and cached and now - cached[0] < ttl_by_key[key]:
+            report[key] = cached[1]
+            continue
+        if used >= budget:
+            report["errors"][key] = "fetch budget exceeded"
+            continue
         try:
+            used += 1
             text = _tool_call(tool, args, session, token)
             parsed = parse(text)
             if key in ("rating", "us_flow") and isinstance(parsed, dict):
-                parsed["symbol"] = (rating_symbol if key == "rating"
-                                    else usflow_symbol)
+                parsed["symbol"] = (args.get("symbol") or "")
+            _GROUP_CACHE[key] = (now, parsed)
             report[key] = parsed
         except _McpError as exc:
             report["errors"][key] = str(exc)
         except Exception as exc:                      # 解析兜底，不中断其余组
             report["errors"][key] = f"{type(exc).__name__}: {exc}"
     # A+H 量价（多调用组：3 对 × A/H 两侧日K → 周/月/季）
-    try:
-        report["ah_vp"] = _fetch_ah_vp(session, token)
-    except _McpError as exc:
-        report["errors"]["ah_vp"] = str(exc)
-    except Exception as exc:
-        report["errors"]["ah_vp"] = f"{type(exc).__name__}: {exc}"
+    ah_ttl = ttl_by_key["ah_vp"]
+    ah_cached = _GROUP_CACHE.get("ah_vp")
+    if not force and ah_cached and now - ah_cached[0] < ah_ttl:
+        report["ah_vp"] = ah_cached[1]
+    elif used >= budget:
+        report["errors"]["ah_vp"] = "fetch budget exceeded"
+    else:
+        try:
+            used += 1
+            parsed = _fetch_ah_vp(session, token)
+            _GROUP_CACHE["ah_vp"] = (now, parsed)
+            report["ah_vp"] = parsed
+        except _McpError as exc:
+            report["errors"]["ah_vp"] = str(exc)
+        except Exception as exc:
+            report["errors"]["ah_vp"] = f"{type(exc).__name__}: {exc}"
 
-    groups = [k for k, *_ in plan if k in report]
+    # supervisor：degraded = 本轮失败；probe_needed = 连续失败 ≥2 或 playbook
+    # 未覆盖该组（Phase3 知识缺失 → 首败即建议探针）
+    covered = _adapter.playbook_covered_groups()
+    consecutive = _HEALTH["consecutive"]
+    degraded, probe_needed = [], []
+    for key in single_keys + ["ah_vp"]:
+        if key in report["errors"]:
+            consecutive[key] = consecutive.get(key, 0) + 1
+            degraded.append(key)
+            if consecutive[key] >= _adapter.ADAPTER.probe_needed_after \
+                    or key not in covered:
+                probe_needed.append(key)
+        else:
+            consecutive[key] = 0
+    report["health"] = {"degraded": degraded, "probe_needed": probe_needed,
+                        "consecutive": dict(consecutive)}
+
+    groups = [k for k, *_ in plan() if k in report]
     if "ah_vp" in report:
         groups.append("ah_vp")
     if not groups:
@@ -524,23 +601,29 @@ _CACHE: dict = {"at": 0.0, "done": False, "report": None}
 
 
 def overview_report(force: bool = False) -> dict:
-    """带缓存的 overview()：结果（含失败）进程内 300s；``force`` 绕过。"""
+    """带缓存的 overview()：结果（含失败）进程内 300s；``force`` 绕过
+    报告缓存与组缓存。"""
     if not force and _CACHE.get("done") and \
             time.time() - _CACHE.get("at", 0.0) < CACHE_TTL:
         cached = _CACHE.get("report")
         if isinstance(cached, dict):
             return cached
     try:
-        report = overview()
+        report = overview(force=force)
     except Exception as exc:                         # 永不抛异常
-        report = {"ok": False, "via": "mcp", "n": 0, "pulled_at": "",
-                  "errors": {}, "error": f"{type(exc).__name__}: {exc}"}
+        report = _base()
+        report["error"] = f"{type(exc).__name__}: {exc}"
     _CACHE.update({"done": True, "report": report, "at": time.time()})
     return report
 
 
 def clear_cache() -> None:
+    """清报告缓存 + 组缓存 + supervisor 计数（回归/测试）。"""
     _CACHE.update({"done": False, "report": None, "at": 0.0})
+    _GROUP_CACHE.clear()
+    _HEALTH["consecutive"].clear()
+    _HEALTH["degraded"] = []
+    _HEALTH["probe_needed"] = []
 
 
 def main(argv=None) -> int:

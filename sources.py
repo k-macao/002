@@ -77,6 +77,7 @@ import indie_radar
 import indicator_lab
 import quant_daily
 import policy_impact
+import sina_adapter as _sina_ad
 from urllib.parse import urlencode, urljoin
 from html.parser import HTMLParser
 from http.client import HTTPException
@@ -6584,12 +6585,16 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         ah = sina_mcp.get("ah_vp")
         if not isinstance(ah, dict) or not ah.get("pairs"):
             return ""
-        grans = [("quarter", "季")]
-        if level >= 1:
-            grans = [("month", "月"), ("quarter", "季")]
-        if level >= 2:
-            grans = [("week", "周"), ("month", "月"), ("quarter", "季")]
-        sub_bits = [f'{ah.get("n_pairs") or len(ah["pairs"])} 对 · 周/月/季']
+        # 周期/档位来自 adapter（PERIOD_LEVEL），与原硬编码逐字节一致
+        grans = [(k, lab) for k, lab in _sina_ad.ADAPTER.periods
+                 if _sina_ad.ADAPTER.period_level[k] <= level]
+        grans.sort(key=lambda kv: -_sina_ad.ADAPTER.period_level[kv[0]])
+        disp = (sina_mcp.get("display_config")
+                if isinstance(sina_mcp.get("display_config"), dict) else {})
+        pct_dec = int((((disp.get("ah_vp") or {}).get("metrics") or {})
+                       .get("pct") or {}).get("decimals") or 2)
+        period_text = "/".join(lab for _, lab in _sina_ad.ADAPTER.periods)
+        sub_bits = [f'{ah.get("n_pairs") or len(ah["pairs"])} 对 · {period_text}']
         if sina_mcp.get("pulled_at"):
             sub_bits.append(f'拉取 {sina_mcp["pulled_at"]}')
         sub_bits.append("来源 新浪财经MCP")
@@ -6598,9 +6603,9 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             if not isinstance(metric, dict) or \
                     not isinstance(metric.get("pct"), (int, float)):
                 return f"{glabel} —"
-            text = f'{glabel} {metric["pct"]:+.2f}%'
+            text = f'{glabel} {metric["pct"]:+.{pct_dec}f}%'
             if isinstance(metric.get("vol_pct"), (int, float)):
-                text += f'（量{metric["vol_pct"]:+.2f}%）'
+                text += f'（量{metric["vol_pct"]:+.{pct_dec}f}%）'
             return text
 
         lines = []
@@ -6608,7 +6613,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             name = _esc(str(pair.get("name") or ""))
             if not name:
                 continue
-            for side_key, side_label in (("a", "A"), ("h", "H")):
+            for side_key, side_label in _sina_ad.ADAPTER.sides:
                 data = pair.get(side_key)
                 if not isinstance(data, dict):
                     continue
@@ -6646,6 +6651,22 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         if sina_mcp.get("pulled_at"):
             sub_bits.append(f'拉取 {sina_mcp["pulled_at"]}')
         sub_bits.append("来源 新浪财经MCP")
+        # 显示配置来自 overview_report()["display_config"]（sina_adapter 唯一
+        # 事实源，对应 alpha-lab dd3d493 MetricConfig 管道）；手造 dict 缺
+        # display_config 时回退原字面量 → 输出逐字节一致。
+        disp = (sina_mcp.get("display_config")
+                if isinstance(sina_mcp.get("display_config"), dict) else {})
+
+        def _lbl(key: str, default: str) -> str:
+            return str((disp.get(key) or {}).get("label") or default)
+
+        def _tpl(key: str, name: str, default: str) -> str:
+            return str(((disp.get(key) or {}).get("templates") or {})
+                       .get(name) or default)
+
+        def _dec(key: str, metric: str, default: int = 2) -> int:
+            return int(((disp.get(key) or {}).get("metrics") or {})
+                       .get(metric, {}).get("decimals") or default)
 
         def _money(value, signed=True):
             amount = abs(value)
@@ -6658,25 +6679,40 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
 
         lines = []
         if cn:
-            text = (f'上涨{cn["up"]} · 平盘{cn["flat"]} · 下跌{cn["down"]}'
-                    f'（共{cn["total"]} · {cn.get("date") or ""}）')
+            text = _tpl("cn_breadth", "row",
+                        "上涨{up} · 平盘{flat} · 下跌{down}"
+                        "（共{total} · {date}）").format(
+                up=cn["up"], flat=cn["flat"], down=cn["down"],
+                total=cn["total"], date=cn.get("date") or "")
             if level >= 1:
-                text += (f' · ≥10%区间{cn["up_extreme"]}家'
-                         f' / ≤-10%区间{cn["down_extreme"]}家')
-            lines.append(f'<div class="ev"><b>A股涨跌</b> {text}</div>')
+                text += _tpl("cn_breadth", "extreme",
+                             " · ≥10%区间{up_extreme}家 / "
+                             "≤-10%区间{down_extreme}家").format(
+                    up_extreme=cn["up_extreme"],
+                    down_extreme=cn["down_extreme"])
+            lines.append(
+                f'<div class="ev"><b>{_lbl("cn_breadth", "A股涨跌")}</b> '
+                f'{text}</div>')
         if us:
-            text = (f'涨{us["rise"]} · 平{us["ping"]} · 跌{us["fall"]}'
-                    f'（{us.get("time") or ""}）')
+            text = _tpl("us_breadth", "row",
+                        "涨{rise} · 平{ping} · 跌{fall}（{time}）").format(
+                rise=us["rise"], ping=us["ping"], fall=us["fall"],
+                time=us.get("time") or "")
             if level >= 1:
-                text += (f' · ≥10% {us["up_extreme"]}'
-                         f' / ≤-10% {us["down_extreme"]}')
-            lines.append(f'<div class="ev"><b>美股涨跌</b> {text}</div>')
+                text += _tpl("us_breadth", "extreme",
+                             " · ≥10% {up_extreme} / ≤-10% {down_extreme}").format(
+                    up_extreme=us["up_extreme"],
+                    down_extreme=us["down_extreme"])
+            lines.append(
+                f'<div class="ev"><b>{_lbl("us_breadth", "美股涨跌")}</b> '
+                f'{text}</div>')
         if level >= 1 and cn_hot:
             bits = " · ".join(
                 f'{_esc(str(r.get("name") or ""))}'
                 + (f' {r["pv"]}' if isinstance(r.get("pv"), int) else "")
                 for r in cn_hot)
-            lines.append(f'<div class="ev"><b>A股热搜·热度</b> {bits}</div>')
+            lines.append(f'<div class="ev"><b>'
+                         f'{_lbl("cn_hot", "A股热搜·热度")}</b> {bits}</div>')
         if level >= 1 and hk_hot:
             bits = []
             for r in hk_hot:
@@ -6684,16 +6720,17 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 tail = ""
                 if isinstance(pct, (int, float)):
                     arrow = "↑" if pct > 0 else ("↓" if pct < 0 else "·")
-                    tail = f" {arrow} {pct:+.2f}%"
+                    tail = f" {arrow} {pct:+.{_dec('hk_hot', 'percent')}f}%"
                 bits.append(f'{_esc(str(r.get("name") or ""))}{tail}')
-            lines.append(f'<div class="ev"><b>港股热度</b> {" · ".join(bits)}</div>')
+            lines.append(f'<div class="ev"><b>'
+                         f'{_lbl("hk_hot", "港股热度")}</b> {" · ".join(bits)}</div>')
         if level >= 2 and events:
             bits = " · ".join(
                 f'{_esc(str(i.get("name") or ""))}'
                 + (f' {_esc(str(i["title"]))}' if i.get("title") else "")
                 for i in events.get("items") or [])
             if bits:
-                lines.append(f'<div class="ev"><b>重大事项</b> '
+                lines.append(f'<div class="ev"><b>{_lbl("events", "重大事项")}</b> '
                              f'{events.get("date") or ""}：{bits}</div>')
         if level >= 2 and rating:
             bits = " · ".join(
@@ -6702,7 +6739,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 for y in rating.get("years") or [])
             if bits:
                 symbol = _esc(str(rating.get("symbol") or ""))
-                lines.append(f'<div class="ev"><b>信披考评</b> {symbol} {bits}</div>')
+                lines.append(f'<div class="ev"><b>{_lbl("rating", "信披考评")}</b> '
+                             f'{symbol} {bits}</div>')
         if level >= 2 and us_flow:
             symbol = _esc(str(us_flow.get("symbol") or ""))
             bits = [f'成交额{_money(us_flow["amount"], signed=False)}',
@@ -6710,8 +6748,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             if isinstance(us_flow.get("transcnt"), int):
                 bits.append(f'{us_flow["transcnt"] / 1e4:.1f}万笔')
             date = us_flow.get("date") or ""
-            lines.append(f'<div class="ev"><b>美股资金</b> {symbol} '
-                         f'{" · ".join(bits)}（{date}）</div>')
+            lines.append(f'<div class="ev"><b>{_lbl("us_flow", "美股资金")}</b> '
+                         f'{symbol} {" · ".join(bits)}（{date}）</div>')
         body = "".join(lines)
         if not body:
             return ""
