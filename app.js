@@ -1354,7 +1354,14 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   const pillEl=document.getElementById('sinaPill');
   if(!ahBox && !mcpBox) return;
   function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-  function pctText(v){ return (typeof v==='number'&&isFinite(v))?(v>0?'+':'')+v.toFixed(2)+'%':'—'; }
+  function pctText(v,dec){ const d=(typeof dec==='number')?dec:2; return (typeof v==='number'&&isFinite(v))?(v>0?'+':'')+v.toFixed(d)+'%':'—'; }
+  /* 显示配置（/api/sina 的 display_config，源自 sina_adapter 唯一事实源，
+     对应 alpha-lab MetricConfig 管道到前端）；静态骨架缺配置时回退字面量。 */
+  function dispOf(rep){ return (rep&&rep.display_config&&typeof rep.display_config==='object')?rep.display_config:{}; }
+  function labelOf(d,key,def){ return (d[key]&&d[key].label)||def; }
+  function tplOf(d,key,name,def){ return (d[key]&&d[key].templates&&d[key].templates[name])||def; }
+  function decOf(d,key,metric,def){ const m=d[key]&&d[key].metrics&&d[key].metrics[metric]; return (m&&typeof m.decimals==='number')?m.decimals:(def||2); }
+  function fmt(tpl,vars){ return String(tpl).replace(/\{(\w+)\}/g,(m,k)=>(Object.prototype.hasOwnProperty.call(vars,k)?vars[k]:m)); }
   function money(v,signed){
     const a=Math.abs(v), s=(signed?(v>=0?'+':'-'):'');
     if(a>=1e8) return s+(a/1e8).toFixed(2)+'亿';
@@ -1369,18 +1376,25 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
         +`（周 / 月 / 季，拉取 ${esc(rep.pulled_at||'—')}，前复权日K聚合）：`
         +`涨跌幅=周期末收盘环比；量变=日均成交量环比；缺数「—」不补零。`;
     }
-    const grans=[['week','周'],['month','月'],['quarter','季']];
+    const d=dispOf(rep);
+    const grans=(d.periods&&d.periods.length)
+      ? d.periods.map(p=>[p.key,p.label])
+      : [['week','周'],['month','月'],['quarter','季']];
+    const sides=(d.sides&&d.sides.length)
+      ? d.sides.map(x=>[x.key,x.label])
+      : [['a','A'],['h','H']];
+    const dec=decOf(d,'ah_vp','pct',2);
     let html='';
     for(const pair of ah.pairs){
       const name=esc(pair.name||'');
-      for(const [sk,sl] of [['a','A'],['h','H']]){
+      for(const [sk,sl] of sides){
         const data=pair[sk];
         if(!data) continue;
         const bits=grans.map(([g,gl])=>{
           const m=data[g];
           if(!m||typeof m.pct!=='number') return gl+' —';
-          let t=`${gl} ${pctText(m.pct)}`;
-          if(typeof m.vol_pct==='number') t+=`（量${pctText(m.vol_pct)}）`;
+          let t=`${gl} ${pctText(m.pct,dec)}`;
+          if(typeof m.vol_pct==='number') t+=`（量${pctText(m.vol_pct,dec)}）`;
           return t;
         });
         html+=`<li class="radar-item"><b>${name}·${sl}</b> ${bits.join(' · ')}</li>`;
@@ -1394,43 +1408,51 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       mcpSummary.innerHTML=`市场透视 <mark class="num">${mcp.n||0}</mark> 组`
         +`（新浪 MCP 七工具，拉取 ${esc(mcp.pulled_at||'—')}）：涨跌分布 / 热搜热度 / 重大事项 / 信披考评 / 美股资金；单组失败整组省略。`;
     }
+    const d=dispOf(mcp);
     let html='';
     const cb=mcp.cn_breadth;
     if(cb){
-      html+=`<li class="radar-item"><b>A股涨跌</b> 上涨${cb.up} · 平盘${cb.flat} · 下跌${cb.down}（共${cb.total} · ${esc(cb.date||'')}）`
-        +` · ≥10%区间${cb.up_extreme}家 / ≤-10%区间${cb.down_extreme}家</li>`;
+      html+=`<li class="radar-item"><b>${esc(labelOf(d,'cn_breadth','A股涨跌'))}</b> `
+        +fmt(tplOf(d,'cn_breadth','row','上涨{up} · 平盘{flat} · 下跌{down}（共{total} · {date}）'),
+             {up:cb.up,flat:cb.flat,down:cb.down,total:cb.total,date:esc(cb.date||'')})
+        +fmt(tplOf(d,'cn_breadth','extreme',' · ≥10%区间{up_extreme}家 / ≤-10%区间{down_extreme}家'),
+             {up_extreme:cb.up_extreme,down_extreme:cb.down_extreme})+`</li>`;
     }
     const ub=mcp.us_breadth;
     if(ub){
-      html+=`<li class="radar-item"><b>美股涨跌</b> 涨${ub.rise} · 平${ub.ping} · 跌${ub.fall}（${esc(ub.time||'')}）`
-        +` · ≥10% ${ub.up_extreme} / ≤-10% ${ub.down_extreme}</li>`;
+      html+=`<li class="radar-item"><b>${esc(labelOf(d,'us_breadth','美股涨跌'))}</b> `
+        +fmt(tplOf(d,'us_breadth','row','涨{rise} · 平{ping} · 跌{fall}（{time}）'),
+             {rise:ub.rise,ping:ub.ping,fall:ub.fall,time:esc(ub.time||'')})
+        +fmt(tplOf(d,'us_breadth','extreme',' · ≥10% {up_extreme} / ≤-10% {down_extreme}'),
+             {up_extreme:ub.up_extreme,down_extreme:ub.down_extreme})+`</li>`;
     }
     if(mcp.cn_hot&&mcp.cn_hot.length){
-      html+=`<li class="radar-item"><b>A股热搜·热度</b> `
+      html+=`<li class="radar-item"><b>${esc(labelOf(d,'cn_hot','A股热搜·热度'))}</b> `
         +mcp.cn_hot.map(r=>`${esc(r.name)}${typeof r.pv==='number'?' '+r.pv:''}`).join(' · ')+`</li>`;
     }
     if(mcp.hk_hot&&mcp.hk_hot.length){
-      html+=`<li class="radar-item"><b>港股热度</b> `
+      const hkDec=decOf(d,'hk_hot','percent',2);
+      html+=`<li class="radar-item"><b>${esc(labelOf(d,'hk_hot','港股热度'))}</b> `
         +mcp.hk_hot.map(r=>{
           let t='';
           if(typeof r.pct==='number'){const a=r.pct>0?'↑':(r.pct<0?'↓':'·');
-            t=` ${a} ${r.pct>0?'+':''}${r.pct.toFixed(2)}%`;}
+            t=` ${a} ${pctText(r.pct,hkDec)}`;}
           return esc(r.name)+t;
         }).join(' · ')+`</li>`;
     }
     if(mcp.events&&mcp.events.items&&mcp.events.items.length){
-      html+=`<li class="radar-item"><b>重大事项</b> ${esc(mcp.events.date||'')}：`
+      html+=`<li class="radar-item"><b>${esc(labelOf(d,'events','重大事项'))}</b> ${esc(mcp.events.date||'')}：`
         +mcp.events.items.map(i=>esc(i.name)+(i.title?' '+esc(i.title):'')).join(' · ')+`</li>`;
     }
     if(mcp.rating&&mcp.rating.years&&mcp.rating.years.length){
-      html+=`<li class="radar-item"><b>信披考评</b> ${esc(mcp.rating.symbol||'')} `
+      html+=`<li class="radar-item"><b>${esc(labelOf(d,'rating','信披考评'))}</b> ${esc(mcp.rating.symbol||'')} `
         +mcp.rating.years.map(y=>`${esc(y.year)} ${esc(y.level)}${esc(y.descrip)}`).join(' · ')+`</li>`;
     }
     if(mcp.us_flow){
       const f=mcp.us_flow;
       const bits=[`成交额${money(f.amount,false)}`,`净流入${money(f.net,true)}`];
       if(typeof f.transcnt==='number') bits.push((f.transcnt/1e4).toFixed(1)+'万笔');
-      html+=`<li class="radar-item"><b>美股资金</b> ${esc(f.symbol||'')} `
+      html+=`<li class="radar-item"><b>${esc(labelOf(d,'us_flow','美股资金'))}</b> ${esc(f.symbol||'')} `
         +bits.join(' · ')+`（${esc(f.date||'')}）</li>`;
     }
     if(html) mcpBox.innerHTML=html;

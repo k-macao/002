@@ -102,6 +102,17 @@ def sse_payload(text):
 
 
 def main():
+    # Phase3 知识累积：先读 playbook（已确认契约）再打点——新发现若不在
+    # playbook 内，结束时输出 playbook_additions 供人工合并 jsonl。
+    try:
+        import sina_adapter
+        entries = sina_adapter.load_playbook()
+        covered = sina_adapter.playbook_covered_groups()
+        print(f"PROBE:playbook entries={len(entries)} "
+              f"covered={','.join(sorted(covered)) or '-'}")
+    except Exception as exc:
+        print(f"PROBE:playbook read failed: {exc}")
+        entries, covered = [], set()
     token = os.environ.get(TOKEN_ENV, "").strip()
     print(f"PROBE:env token_present={bool(token)} len={len(token)}")
     if not token:
