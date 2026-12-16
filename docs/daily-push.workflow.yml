@@ -2,9 +2,11 @@ name: 每日推送 · 章鱼 AI·全景分析
 
 on:
   schedule:
-    # GitHub Actions 使用 UTC；北京时间 = UTC+8：
-    # 04:30 UTC = 12:30 午间简报，11:30 UTC = 19:30 晚间简报
-    - cron: "30 4,11 * * *"
+    # GitHub Actions 使用 UTC；北京时间／澳门时间 = UTC+8，每天三次：
+    # 01:00 = 09:00 早间；04:30 = 12:30 午间；11:30 = 19:30 晚间
+    - cron: "0 1 * * *"
+    - cron: "30 4 * * *"
+    - cron: "30 11 * * *"
   workflow_dispatch: # 支持在 Actions 页面手动触发（github.io 静态托管下「立即运行一次」的替代方案）
 
 permissions:
@@ -13,6 +15,7 @@ permissions:
 jobs:
   push:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -25,6 +28,17 @@ jobs:
       - name: 执行推送
         env:
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          SINA_TOKEN: ${{ secrets.sina_token }}
+          SINA_AH_AI: ${{ vars.SINA_AH_AI }}
+          SINA_AH_AI_MODEL: ${{ vars.SINA_AH_AI_MODEL }}
+          SINA_AH_WORKERS: ${{ vars.SINA_AH_WORKERS }}
+          ALPHAPILOT_ACCESS_TOKEN: ${{ secrets.ALPHAPILOT_ACCESS_TOKEN }}
+          ALPHAPILOT_REFRESH_TOKEN: ${{ secrets.ALPHAPILOT_REFRESH_TOKEN }}
+          ALPHAPILOT_CLIENT_ID: ${{ secrets.ALPHAPILOT_CLIENT_ID }}
+          ALPHAPILOT_CLIENT_SECRET: ${{ secrets.ALPHAPILOT_CLIENT_SECRET }}
+          ALPHAPILOT_DATA_TOOL: ${{ vars.ALPHAPILOT_DATA_TOOL }}
+          ALPHAPILOT_CODE_TOOL: ${{ vars.ALPHAPILOT_CODE_TOOL }}
           # 推送前「去 AI 味」两层闸门（见 docs/hallmark_deai.md 与 docs/humanizer_zh.md）：
           DEAI_MODE: polish
           HUMANIZER_MODE: polish

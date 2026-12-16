@@ -73,7 +73,7 @@
 ## A+H 量价（替换原「重要指标」卡，2026-12-13）
 
 「新浪财经 · A+H 量价」卡：**周 / 月 / 季** 三周期量价分析，对子宇宙 = `ah_pairs.PAIRS`
-前 3 对（工商银行 / 中国银行 / 建设银行），A/H 两侧各一行。数据全走新浪 MCP。
+全 30 对（以 `ah_pairs.PAIRS` 为唯一目录），A/H 两侧各一行，逐对输出一周量价 AI 解读。新浪 MCP 为主源；已授权 AlphaPilot 可补缺，来源分别标注。
 
 ### 取数契约（三轮探针实测）
 
@@ -83,7 +83,7 @@
   （全字符串），**倒序**（新→旧），`num=140` 满额返回（约两季度，探针样本
   2026-05-21 → 12-11）。
 - 代码：A 侧用 `PAIRS[].tx`（如 `sh601398`），H 侧用 `PAIRS[].h` 前缀（`01398.HK` → `01398`）。
-- 调用量：3 对 × 2 侧 = **6 次日K / 次总取数**（与七红圈工具合计约 13 次，300s 缓存）。
+- 调用量：30 对 × 2 侧 = **60 次日K / 冷取数**（与七红圈工具合计 **67 次**，默认 6 并发；报告 300s 缓存、完整日K 12h 缓存、部分失败 300s 后重试缺侧）。
 
 ### 周/月/季口径（本地聚合，公式公开，不编造）
 
@@ -91,12 +91,15 @@
 - **涨跌幅** = 本周期末收盘 / 上一周期末收盘 − 1（进行中周期含最新收盘）。
 - **量变** = 本周期**日均**成交量 / 上一周期日均成交量 − 1（日均口径，进行中周期与完整周期公平比较）。
 - 上一周期缺失（上市不足两周期）→ 该位 `None` → 卡片显示「—」（不补零）。
-- 单侧日K失败 → 该侧省略，另一侧与其余卡照常（组级降级）；`ah_vp` 全失败 → 该卡整省略。
+- 单侧日K失败 → 尝试已授权 AlphaPilot 兜底；仍缺失时该侧「—」，另一侧与其余卡照常。部分成功保留目录全 30 对；全部失败且无 Alpha 数据 → `ah_vp` 组省略。
 
 ### 档位收敛（推送）
 
-`level 0` = 只出**季**；`level 1` = +**月**；`level 2` = +**周**（对子与 A/H 两侧始终全展示）。
-页面全量三周期。可调：`SINA_AH_TOP_N` 未开 env——对数写死 `AH_TOP_N = 3`（变更需过探针）。
+`level 0` = **周 + 逐对 AI**；`level 1` = +**月**；`level 2` = +**季**（对子与 A/H 两侧始终全展示）。页面全量三周期。对数固定 `AH_TOP_N = 30`；`SINA_AH_WORKERS` 可调并发（默认 6、上限 12），不改变对数。
+
+### 一周 AI 解读
+
+`ah_analysis.py` 对每对输出 A/H 同涨、同跌、方向分歧、单侧缺数或双边缺数；量能按各自日均量环比判断放量/缩量，不跨市场相加。`DEEPSEEK_API_KEY` 可选：配置后一次批量请求 `deepseek-chat` 仅增强中文解读，输出不能含数字、目标价或买卖指令；失败/无 Key 保留本地规则解读并标记 `rules`。`SINA_AH_AI=0` 可关闭模型调用，规则仍在。
 
 ## 市场透视（新浪财经 MCP，七个红圈工具）
 
@@ -153,11 +156,11 @@
 - **`sina_adapter.py`（唯一事实源）**：`MetricConfig`（display_name/unit/
   decimals/direction/extract_key）+ `ToolSpec` 注册表（工具名/实测参数/
   parser 键/卡片/标签/取数顺序/卡内顺序/档位/行模板/组 TTL）+ 加载自校验
-  （缺字段、重复键、非法 level 启动即抛）。周期（周/月/季档位 2/1/0）与
+  （缺字段、重复键、非法 level 启动即抛）。周期（周/月/季档位 0/1/2）与
   A/H 侧标签同在 adapter。
 - **engine（`sina_mcp_feeds.py`）**：`plan()`/`PARSERS` 由注册表驱动；
   **按组 TTL** 组缓存（单次组 300s、`ah_vp` 43200s，日K 按 as_of 收敛）+
-  **fetch 预算**（单轮 ≤13 = 7 单次 + 6 日K）+ supervisor
+  **fetch 预算**（单轮 ≤67 = 7 单次 + 60 日K）+ supervisor
   `health{degraded, probe_needed, consecutive}`（连续失败 ≥2 或 playbook
   未覆盖 → 建议探针）。`overview()` 增加 `force`、报告携带 `display_config`
   与 `health`；对外组形状与失败语义不变。
@@ -166,9 +169,9 @@
 - **`sina_verify.py`（Builder/Critic/Tester，零 LLM）**：Critic 独立代码路径
   重算量价周期/分布/资金净流入，与 Builder 解析器逐件比对；`critic_report`
   报告不变式（n 自洽、分布求和、health=errors、配置覆盖、数值域）。
-  CLI：`python3 sina_verify.py`（默认跑 `fixtures/sina/` 13 件真实载荷）。
+  CLI：`python3 sina_verify.py`（默认跑 `fixtures/sina/` 13 件真实载荷及 30 对合成样本）。
 - **`fixtures/sina/`**：2026-12-13 探针（probe/sina-mcp）13 件工具载荷存档
-  （`# tool=... args=...` 溯源头保留，解析前剥离）。
+  （`# tool=... args=...` 溯源头保留，解析前剥离）；`ah_30_synthetic.json` 为明确标注的 30 对合成样本，不是实时行情。
 - **`docs/sina_playbook.jsonl`（Phase3 知识累积）**：12 条已确认契约
   （传输/参数/字段口径），覆盖全部 8 组；探针 `sina_mcp_probe.py` 启动先读
   playbook 再打点。

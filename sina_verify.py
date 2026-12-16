@@ -9,7 +9,8 @@
 - **Tester**  = CLI ``python3 sina_verify.py --fixtures fixtures/sina``：
   逐件真实载荷过两边 + 报告不变式；有差异 → 非零退出。
 
-fixtures 为 2026-12-13 探针（probe/sina-mcp）真实工具载荷 13 件。
+fixtures 为 2026-12-13 探针（probe/sina-mcp）真实工具载荷 13 件，另含
+30 对 A/H 合成回归样本（明确标注 synthetic，非实时行情）。
 口径见 docs/sina_column.md；跨轮契约见 docs/sina_playbook.jsonl。
 """
 from __future__ import annotations
@@ -53,9 +54,10 @@ def _critic_kline(text: str) -> list[dict]:
         day = str(item.get("day") or "").strip()
         if not day or item.get("close") in (None, ""):
             continue
+        volume = item.get("volume")
         bars.append({"day": day,
                      "close": float(item["close"]),
-                     "volume": float(item.get("volume") or 0.0)})
+                     "volume": float(volume) if volume not in (None, "") else None})
     bars.sort(key=lambda b: b["day"])
     return bars
 
@@ -78,9 +80,13 @@ def _critic_period(bars: list[dict], gran: str) -> dict | None:
     if not prev_close:
         return None
     pct = (cur[-1]["close"] / prev_close - 1.0) * 100.0
-    cur_avg = sum(b["volume"] for b in cur) / len(cur)
-    prev_avg = sum(b["volume"] for b in prev) / len(prev)
-    vol_pct = (cur_avg / prev_avg - 1.0) * 100.0 if prev_avg else None
+    cur_vol = [b["volume"] for b in cur if b["volume"] is not None]
+    prev_vol = [b["volume"] for b in prev if b["volume"] is not None]
+    vol_pct = None
+    if len(cur_vol) == len(cur) and len(prev_vol) == len(prev) and sum(prev_vol) > 0:
+        cur_avg = sum(cur_vol) / len(cur_vol)
+        prev_avg = sum(prev_vol) / len(prev_vol)
+        vol_pct = (cur_avg / prev_avg - 1.0) * 100.0
     return {"pct": round(pct, 2),
             "vol_pct": round(vol_pct, 2) if vol_pct is not None else None,
             "period": cur_key, "prev_period": prev_key,
@@ -229,7 +235,7 @@ def _load(name: str) -> str:
 
 
 def critic_fixtures() -> list[str]:
-    """13 件真实载荷：Builder（sina_mcp_feeds 解析器）vs Critic 独立重算。"""
+    """13 件真实载荷 + 30 对合成样本：Builder 与独立 Critic 双路径。"""
     import sina_mcp_feeds as builder   # 延迟 import：CLI 帮助可无依赖
     findings: list[str] = []
 
@@ -343,7 +349,9 @@ def critic_fixtures() -> list[str]:
                 continue
             for i, (bb, cb) in enumerate(zip(b_bars, c_bars)):
                 if bb["day"] != cb["day"] or abs(bb["close"] - cb["close"]) > 1e-9 \
-                        or abs(bb["volume"] - cb["volume"]) > 1e-9:
+                        or (bb["volume"] is None) != (cb["volume"] is None) \
+                        or (bb["volume"] is not None and cb["volume"] is not None
+                            and abs(bb["volume"] - cb["volume"]) > 1e-9):
                     findings.append(f"{name}: bar[{i}] mismatch "
                                     f"{bb} vs {cb}")
                     break
@@ -361,6 +369,26 @@ def critic_fixtures() -> list[str]:
                     eq(f"{name}.{gran}.{k}", bm.get(k), cm.get(k), tol=1e-9)
         except Exception as exc:
             findings.append(f"{name}: {type(exc).__name__}: {exc}")
+    # --- 合成全量 30 对：保留旧真实 fixture，同时覆盖目录全部 A/H 双侧。
+    try:
+        import ah_pairs
+        synthetic = json.loads(_load("ah_30_synthetic.json"))
+        if synthetic.get("synthetic") is not True:
+            findings.append("synthetic: missing explicit marker")
+        rows = synthetic.get("pairs") or []
+        eq("synthetic.names", [p.get("name") for p in rows], [p["name"] for p in ah_pairs.PAIRS])
+        for pair in rows:
+            for side in ("a", "h"):
+                data = pair.get(side) or {}
+                text = json.dumps({"code": 0, "data": data.get("bars") or []})
+                b = builder._parse_kline(text)
+                c = _critic_kline(text)
+                eq(f"synthetic.{pair.get('name')}.{side}.bars", b, c)
+                for gran in ("week", "month", "quarter"):
+                    eq(f"synthetic.{pair.get('name')}.{side}.{gran}",
+                       builder._period_metric(b, gran), _critic_period(c, gran))
+    except Exception as exc:
+        findings.append(f"synthetic: {type(exc).__name__}: {exc}")
     return findings
 
 
@@ -371,7 +399,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="新浪 MCP Builder/Critic 对抗校验（fixtures + 报告不变式）")
     parser.add_argument("--fixtures", action="store_true",
-                        default=True, help="跑 13 件真实载荷（默认）")
+                        default=True, help="跑 13 件真实载荷及 30 对合成样本（默认）")
     parser.add_argument("--no-fixtures", action="store_true",
                         help="只跑报告不变式")
     parser.add_argument("--report", help="overview JSON 文件路径：跑不变式")

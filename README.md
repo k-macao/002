@@ -61,7 +61,7 @@ python3 -m http.server 8080
 
 **结构化分析接口**：`GET /api/brief` 返回当日抓取原始标题；`GET /api/heatmap`、`GET /api/policy`、`GET /api/big-v`（兼容 `/api/bigv`）、`GET /api/quant`、`GET /api/radar`（兼容 `/api/indie-radar`，`?format=prompt` 返回当日「AI 提」提示词）分别返回关键词情绪、政策统计 / 深度层、「大 V 分析」的政治 / 地缘 / 经济框架推演、「AI 量化日报」的五维分析 / 策略信号 / 风险 / 42 个原子动作方案，以及「AI 独立开发雷达」的 7 模块 + 心法。前五个接口共用同一份 5 分钟快讯抓取缓存（雷达采集的是 19 个独立开发 / 产品信号源，自带 30 分钟缓存，不占用快讯缓存），页面与推送使用同一批证据；量化日报另外用 `--input` 接收 Agent 侧工具返回的数据包（财报、一致预期、两融、龙虎榜、大类资产、因子收益、基差），缺项自动标「数据暂缺」。
 
-**推送内容默认按 PushPlus 10 万字上限口径生成**（由 `sources.pushplus_quota()` 统一决定字符上限与每源条数，`build_html()` 自动遵守）。配置 `PUSHPLUS_TOKEN` 后，可通过 GitHub Actions 或本地服务执行推送：
+**推送内容默认按 PushPlus 10 万字上限口径生成**（由 `sources.pushplus_quota()` 统一决定字符上限与每源条数，`build_html()` 自动遵守）。配置 `PUSHPLUS_TOKEN` 后，可通过 GitHub Actions 或本地服务执行推送。工作流每天北京时间／澳门时间 **09:00、12:30、19:30**（UTC 01:00、04:30、11:30）运行；GitHub Actions 可能延迟，周末/假日仍按计划运行，复盘日由行情接口回溯。
 
 ```bash
 PUSHPLUS_TOKEN=xxx python3 push_brief.py
@@ -105,11 +105,8 @@ PUSHPLUS_TOKEN=xxx python3 push_brief.py
 - `HITHINK_FINANCE_API_KEY=...`：**同花顺金融数据（fuyao.aicubes.cn）**——指数快照 / 日K / 量价四象限（AI 看盘维度②与量化日报策略区的量比实测），以及推送卡片「指标实测」的 10 指标 × 4 指数日K 输入。鉴权走 Header `X-api-key`；无 key 时量价退回成交额环比口径、指标实测整卡省略，均不阻塞。自检 `python3 hithink_feeds.py --check`，指标口径见 `docs/indicator_lab.md`。2026-12-12 起扩展三个公开端点：热股榜 + 热门专题 → 热力图「市场热度」块，涨停池三连 → 看盘维度③ 涨停归因尾注（东财缺数时实测兜底），结果进程内缓存 900s；端内专用端点（主力资金/筹码/新概念等 9 个）不接（key 无权限）。覆盖审查与逐栏目结论见 `docs/hithink_coverage.md`。
 - **「A+H 溢价看板」新栏目（2026-12-12）**：30 对 A+H 双重上市公司的现价与折溢价——A 价走同花顺 `a-share/prices` 批量快照（无 key 退回腾讯批量行情），H 价走东方财富港股批量行情（同花顺无港股个股行情，见审查文档），汇率走东财中间价候选序列，全部失败如实标「汇率暂缺」不编数；溢价率 =(A−H折CNY)/H折CNY×100%，缺双边行情的对进「缺数」行不参与排名。推送卡插在 AI 看盘之后、页面 `#ahSection`、接口 `GET /api/ah`，开关 `AH_PAIRS=0`，口径见 `docs/ah_pairs.md`。
 - **新浪财经 · A+H 量价独立栏目（2026-12-13）**：同日**替换**原 hq「重要指标」12 项卡
-  （`sina_feeds.py` 下线）。工商银行 / 中国银行 / 建设银行 三对 A+H × A/H 两侧 ×
-  **周 / 月 / 季** 三周期量价：`globalStockKlineDaily`（qfq 前复权日K `num=140`，探针实测
-  倒序满额）本地聚合；涨跌幅 = 周期末收盘环比，量变 = **日均**成交量环比（进行中周期公平），
-  缺数「—」不补零。页面 `#sinaAhCard`、推送第一张新浪卡、`GET /api/sina` 的 `ah_vp`；
-  档位 0=季 / 1=+月 / 2=+周；`SINA=1|0` 开关。口径见 `docs/sina_column.md`。
+  （`sina_feeds.py` 下线）。现有 `ah_pairs.PAIRS` 全 **30 对 A+H 双重上市公司**（每对 A/H 两侧），逐对输出**一周量价 AI 解读**，并保留周 / 月 / 季三周期：`globalStockKlineDaily`（qfq 前复权日K `num=140`，探针实测倒序满额）本地聚合；涨跌幅 = 周期末收盘环比，量变 = **日均**成交量环比（进行中周期公平），缺数「—」不补零。页面 `#sinaAhCard`、推送第一张新浪卡、`GET /api/sina` 的 `ah_vp`；档位 0=周（含逐对 AI），1=+月，2=+季；`SINA=1|0` 开关。DeepSeek Key 可选，未配置时明确使用本地规则分析；AlphaPilot 官方 OAuth 可补缺，见 `docs/alphapilot.md` 与 `docs/sina_column.md`。
+- **AlphaPilot 数据源（官方 MCP/OAuth）**：数据目录 [AlphaPilot](https://www.alphapilot.tech/zh-CN/data) 的 A 股 `kline/1d/cn` 与港股 `kline/1d/hk`；新浪主源缺侧时可用已授权 AlphaPilot 补缺，标注来源与复权口径，不跨源混算。`GET /api/alphapilot` 查看配置，`?check=1` 动态发现工具；`python3 alphapilot_feeds.py --check --json` 自检。无 OAuth 授权不宣称已连接，配置方法见 `docs/alphapilot.md`。
 - **新浪财经 · 市场透视（MCP 七工具，2026-12-13）**：`sina_token` 的真实用途——新浪财经
   MCP（`mcp.finance.sina.com.cn/mcp-http`，**`X-Auth-Token` 会话鉴权**）。第二张卡接红圈
   七组：A股/美股涨跌分布、A股热搜（天级热度）、港股热度、全市场重大事项、信披考评

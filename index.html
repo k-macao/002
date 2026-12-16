@@ -46,13 +46,19 @@
 
     <section class="pixel-section schedule-section">
       <div class="pixel-section-head">
-        <div><h2>推送计划</h2></div>
+        <div><h2>推送计划</h2><small>北京时间／澳门时间（UTC+8）</small></div>
         <button class="pixel-text-btn" id="editSchedule">编辑</button>
       </div>
       <div class="schedule-card">
-        <div class="time-row active" data-schedule="noon">
+        <div class="time-row active" data-schedule="morning">
+          <div class="time-icon">☀</div>
+          <div><b>早间简报</b><small>每天 · 09:00</small></div>
+          <label class="pixel-switch" aria-label="早间简报开关"><input type="checkbox" checked data-toggle="morning"><span></span></label>
+        </div>
+        <div class="pixel-divider"></div>
+        <div class="time-row" data-schedule="noon">
           <div class="time-icon">☼</div>
-          <div><b>午间简报</b><small>工作日 · 12:30</small></div>
+          <div><b>午间简报</b><small>每天 · 12:30</small></div>
           <label class="pixel-switch" aria-label="午间简报开关"><input type="checkbox" checked data-toggle="noon"><span></span></label>
         </div>
         <div class="pixel-divider"></div>
@@ -518,12 +524,44 @@
     <section class="pixel-section" id="sinaSection" data-column="新浪财经">
       <div class="pixel-section-head">
         <div><h2>新浪财经</h2></div>
-        <span class="ai-pill" id="sinaPill">A+H 量价（周/月/季）与市场透视</span>
+        <span class="ai-pill" id="sinaPill">30 对 A+H · 一周 AI 量价 + 市场透视</span>
       </div>
       <article class="insight-card" id="sinaAhCard">
-        <p class="quant-summary" id="sinaAhSummary">A+H 量价分析（新浪财经 MCP 日K聚合，替换原重要指标卡）：工商银行 / 中国银行 / 建设银行 三对 A+H，周 / 月 / 季三周期涨跌幅与日均量变。server.py 可用时从 <code>/api/sina</code> 的 <code>ah_vp</code> 读取实时结果。</p>
-        <ul class="radar-items" id="sinaAhList"></ul>
-        <div class="insight-foot" data-meta="1"><span>口径（不编造）：涨跌幅 = 本周期末收盘 / 上一周期末收盘 − 1（进行中周期含最新收盘）；量变 = 本周期日均成交量 / 上一周期日均成交量 − 1（日均口径，进行中周期公平）。前复权日K（<code>fq_type=qfq</code>，num=140 约两季度）本地聚合为周（ISO）/ 月 / 季；上一周期缺失显示「—」不补零。仅作观察，不构成投资建议。</span></div>
+        <p class="quant-summary" id="sinaAhSummary">A+H 量价：现有目录全 30 对双重上市公司，逐对给出一周量价 AI 解读，并保留周 / 月 / 季涨跌幅与日均量变。新浪财经 MCP 为主源；已授权的 AlphaPilot 可补缺。实时结果见 <code>/api/sina</code>。</p>
+        <ul class="radar-items" id="sinaAhList">
+          <li class="radar-item"><b>工商银行</b> 601398.SH / 01398.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国银行</b> 601988.SH / 03988.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>建设银行</b> 601939.SH / 00939.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>农业银行</b> 601288.SH / 01288.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>交通银行</b> 601328.SH / 03328.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>招商银行</b> 600036.SH / 03968.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国平安</b> 601318.SH / 02318.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国人寿</b> 601628.SH / 02628.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国太保</b> 601601.SH / 02601.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国石化</b> 600028.SH / 00386.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国石油</b> 601857.SH / 00857.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国神华</b> 601088.SH / 01088.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国铝业</b> 601600.SH / 02600.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>宝钢股份</b> 600019.SH / 00323.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>南方航空</b> 600029.SH / 01055.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国国航</b> 601111.SH / 00753.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国中铁</b> 601390.SH / 00390.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国铁建</b> 601186.SH / 01186.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国移动</b> 600941.SH / 00941.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国电信</b> 601728.SH / 00728.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国联通</b> 600050.SH / 00762.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中信证券</b> 600030.SH / 06030.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>中国中免</b> 601888.SH / 01880.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>海螺水泥</b> 600585.SH / 00914.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>比亚迪</b> 002594.SZ / 01211.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>潍柴动力</b> 000338.SZ / 02338.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>紫金矿业</b> 601899.SH / 02899.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>万科A</b> 000002.SZ / 02202.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>上海医药</b> 601607.SH / 02607.HK · 周量价待行情接口</li>
+          <li class="radar-item"><b>华能国际</b> 600011.SH / 00902.HK · 周量价待行情接口</li>
+        </ul>
+        <p class="quant-summary" id="alphaPilotStatus">AlphaPilot：官方 OAuth 授权后可作为行情兜底；未授权时不冒充实时数据。<a href="https://www.alphapilot.tech/zh-CN/data" target="_blank" rel="noopener noreferrer">数据目录</a> · <a href="https://www.alphapilot.tech/zh-CN/agent-setup" target="_blank" rel="noopener noreferrer">官方接入</a></p>
+        <div class="insight-foot" data-meta="1"><span>口径（不编造）：涨跌幅 = 本周期末收盘 / 上一周期末收盘 − 1（进行中周期含最新收盘）；量变 = 本周期日均成交量 / 上一周期日均成交量 − 1（日均口径，进行中周期公平）。新浪前复权日K（<code>fq_type=qfq</code>，num=140 约两季度）本地聚合为周（ISO）/ 月 / 季；上一周期缺失显示「—」不补零。AlphaPilot 仅补缺，不与新浪成交量相加；来源与复权口径分别标注。仅作观察，不构成投资建议。</span></div>
       </article>
       <article class="insight-card" id="sinaMcpCard">
         <p class="quant-summary" id="sinaMcpSummary">市场透视（新浪财经 MCP 七工具，<code>SINA_TOKEN</code> → <code>X-Auth-Token</code> 会话鉴权）：A股/美股涨跌分布、A股热搜、港股热度、重大事项、信披考评、美股资金。server.py 可用时从 <code>/api/sina</code> 的 <code>mcp</code> 字段读取实时结果；单组失败整组省略（组级降级）。</p>

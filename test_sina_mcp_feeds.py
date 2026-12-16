@@ -234,13 +234,21 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(report["cn_breadth"]["up"], 2959)
         self.assertEqual(report["rating"]["symbol"], "sz000002")
         self.assertEqual(report["us_flow"]["symbol"], "AAPL")
-        # A+H 量价：3 对 × A/H 双侧 × 三周期
+        # A+H 量价：30 对 × A/H 双侧 × 三周期
+        import ah_pairs
         ah = report["ah_vp"]
-        self.assertEqual(ah["n_pairs"], 3)
+        self.assertEqual(ah["n_pairs"], 30)
+        self.assertEqual(ah["complete_pairs"], 30)
+        self.assertEqual(ah["sina_sides"], 60)
+        self.assertEqual(report["fetch_used"], 67)
         self.assertEqual(ah["periods"], ["week", "month", "quarter"])
         names = [p["name"] for p in ah["pairs"]]
-        self.assertEqual(names[:1], ["工商银行"])   # ah_pairs.PAIRS 顺序
+        self.assertEqual(names, [p["name"] for p in ah_pairs.PAIRS])
+        self.assertEqual(len({p[side]["symbol"] for p in ah["pairs"] for side in ("a", "h")}), 60)
+        self.assertEqual(ah["ai"]["ranked"], 30)
         for pair in ah["pairs"]:
+            self.assertIn("summary", pair["ai"])
+            self.assertIn("risk", pair["ai"])
             for side in ("a", "h"):
                 data = pair[side]
                 self.assertTrue(data["symbol"])
@@ -358,15 +366,15 @@ class AdapterRegistryTest(unittest.TestCase):
         self.assertEqual(dc["ah_vp"]["metrics"]["pct"]["decimals"], 2)
         self.assertEqual(dc["cn_breadth"]["metrics"]["up"]["unit"], "家")
         self.assertEqual({p["key"]: p["level"] for p in dc["periods"]},
-                         {"week": 2, "month": 1, "quarter": 0})
+                         {"week": 0, "month": 1, "quarter": 2})
         self.assertEqual(dc["sides"], [{"key": "a", "label": "A"},
                                        {"key": "h", "label": "H"}])
-        # 档位收敛：level0 仅季、1 加月、2 加周（sources 按此取周期）
-        for level, want in ((0, ["quarter"]), (1, ["month", "quarter"]),
+        # 档位收敛：level0 周必保、1 加月、2 加季（sources 按此取周期）
+        for level, want in ((0, ["week"]), (1, ["week", "month"]),
                             (2, ["week", "month", "quarter"])):
             grans = [(k, lab) for k, lab in sa.ADAPTER.periods
                      if sa.ADAPTER.period_level[k] <= level]
-            grans.sort(key=lambda kv: -sa.ADAPTER.period_level[kv[0]])
+            grans.sort(key=lambda kv: sa.ADAPTER.period_level[kv[0]])
             self.assertEqual([k for k, _ in grans], want)
 
     def test_plan_and_parsers_registry(self):
@@ -404,9 +412,8 @@ class AdapterRegistryTest(unittest.TestCase):
 
     def test_fetch_budget(self):
         import sina_adapter as sa
-        # 7 单次 + 3 对 × 2 侧日K = 13
-        self.assertGreaterEqual(sa.ADAPTER.fetch_budget,
-                                len(sa.ADAPTER.single_specs()) + 6)
+        # 7 单次 + 30 对 × 2 侧日K = 67
+        self.assertEqual(sa.ADAPTER.fetch_budget, len(sa.ADAPTER.single_specs()) + 60)
 
 
 class PerGroupCacheAndSupervisorTest(unittest.TestCase):
@@ -433,13 +440,13 @@ class PerGroupCacheAndSupervisorTest(unittest.TestCase):
         os.environ[m.TOKEN_ENV] = "t" * 32
         first = m.overview()
         self.assertTrue(first["ok"], first)
-        self.assertEqual(self._tool_calls(fake), 13)   # 7 单次 + 6 日K
+        self.assertEqual(self._tool_calls(fake), 67)   # 7 单次 + 60 日K
         second = m.overview()                          # TTL 内：组全复用
         self.assertTrue(second["ok"])
-        self.assertEqual(self._tool_calls(fake), 13)
+        self.assertEqual(self._tool_calls(fake), 67)
         third = m.overview(force=True)                 # force 绕过组缓存
         self.assertTrue(third["ok"])
-        self.assertEqual(self._tool_calls(fake), 26)
+        self.assertEqual(self._tool_calls(fake), 134)
 
     def test_ah_group_ttl_expiry_refetches_only_klines(self):
         fake = make_post()
@@ -452,7 +459,7 @@ class PerGroupCacheAndSupervisorTest(unittest.TestCase):
         m._GROUP_CACHE["ah_vp"] = (at - 43201.0, value)
         report = m.overview()
         self.assertTrue(report["ok"])
-        self.assertEqual(self._tool_calls(fake), before + 6)  # 仅日K
+        self.assertEqual(self._tool_calls(fake), before + 60)  # 仅日K
 
     def test_health_degraded_and_probe_needed(self):
         fake = make_post(fail_tools=("globalStockKlineDaily",))
