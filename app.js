@@ -1,7 +1,7 @@
 // github.io（GitHub Pages）是纯静态托管：POST /api/run 必然 405，
 // 定时/手动推送由 GitHub Actions 完成，按钮在此环境下改为跳转 Actions。
 const isGithubPages=location.hostname.endsWith('.github.io');
-const ACTIONS_URL='https://github.com/k-macao/05/actions/workflows/daily-push.yml';
+const ACTIONS_URL='https://github.com/k-macao/002/actions/workflows/daily-push.yml';
 const toast=document.querySelector('#toast');
 const runBtn=document.querySelector('#runBtn');
 const runState=runBtn ? runBtn.querySelector('.run-state') : null;
@@ -58,7 +58,7 @@ runBtn.onclick=async()=>{
 }
 
 const editBtn=document.querySelector('#editSchedule');
-if(editBtn) editBtn.onclick=()=>showToast('可编辑每日 12:30 / 19:30 推送时间');
+if(editBtn) editBtn.onclick=()=>showToast('每日 09:00 / 12:30 / 19:30（北京时间／澳门时间）；修改请编辑 GitHub Actions 工作流',5000);
 const expandBtn=document.querySelector('#expandBtn');
 if(expandBtn) expandBtn.onclick=()=>showToast('正在展开 AI 分析与延展');
 
@@ -69,7 +69,7 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   if(saved!==null)input.checked=saved==='1';
   input.onchange=()=>{
     localStorage.setItem(key,input.checked?'1':'0');
-    showToast(input.checked?'已开启推送':'已关闭推送');
+    showToast(input.checked?'已保存本机显示设置；定时由 GitHub Actions 控制':'已保存本机显示设置；定时由 GitHub Actions 控制',4500);
   };
 });
 
@@ -1352,6 +1352,7 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   const ahSummary=document.getElementById('sinaAhSummary');
   const mcpSummary=document.getElementById('sinaMcpSummary');
   const pillEl=document.getElementById('sinaPill');
+  const alphaEl=document.getElementById('alphaPilotStatus');
   if(!ahBox && !mcpBox) return;
   function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function pctText(v,dec){ const d=(typeof dec==='number')?dec:2; return (typeof v==='number'&&isFinite(v))?(v>0?'+':'')+v.toFixed(d)+'%':'—'; }
@@ -1372,9 +1373,11 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     if(!ahBox||!rep||!rep.ah_vp||!rep.ah_vp.pairs) return;
     const ah=rep.ah_vp;
     if(ahSummary){
+      const engine=ah.ai&&ah.ai.engine==='rules+deepseek'?'DeepSeek + 规则':'规则版';
       ahSummary.innerHTML=`A+H 量价 <mark class="num">${ah.n_pairs||ah.pairs.length}</mark> 对`
-        +`（周 / 月 / 季，拉取 ${esc(rep.pulled_at||'—')}，前复权日K聚合）：`
-        +`涨跌幅=周期末收盘环比；量变=日均成交量环比；缺数「—」不补零。`;
+        +`（周 / 月 / 季，拉取 ${esc(rep.pulled_at||'—')}，逐对一周 AI 解读：${engine}）：`
+        +`涨跌幅=周期末收盘环比；量变=日均成交量环比；缺数「—」不补零。`
+        +(ah.ai&&ah.ai.summary?` ${esc(ah.ai.summary)}`:'');
     }
     const d=dispOf(rep);
     const grans=(d.periods&&d.periods.length)
@@ -1389,7 +1392,7 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       const name=esc(pair.name||'');
       for(const [sk,sl] of sides){
         const data=pair[sk];
-        if(!data) continue;
+        if(!data){ html+=`<li class="radar-item"><b>${name}·${sl}</b> ${grans.map(([,gl])=>gl+' —').join(' · ')}</li>`; continue; }
         const bits=grans.map(([g,gl])=>{
           const m=data[g];
           if(!m||typeof m.pct!=='number') return gl+' —';
@@ -1397,8 +1400,16 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
           if(typeof m.vol_pct==='number') t+=`（量${pctText(m.vol_pct,dec)}）`;
           return t;
         });
-        html+=`<li class="radar-item"><b>${name}·${sl}</b> ${bits.join(' · ')}</li>`;
+        const source=data.source==='AlphaPilot'?' · AlphaPilot':'';
+        const asOf=data.as_of?` · 截至 ${esc(data.as_of)}`:'';
+        html+=`<li class="radar-item"><b>${name}·${sl}</b> ${bits.join(' · ')}${source}${asOf}</li>`;
       }
+      const ai=pair.ai||{};
+      const enhanced=ai.llm||{};
+      const summary=enhanced.summary||ai.summary||'本周数据不足，暂不判断。';
+      const signal=ai.signal&&String(summary).indexOf(ai.signal)<0?`${esc(ai.signal)}；`:'';
+      const risk=enhanced.risk||ai.risk;
+      html+=`<li class="radar-item"><b>${name}·AI 周解读</b> ${signal}${esc(summary)}${risk?`；${esc(risk)}`:''}</li>`;
     }
     if(html) ahBox.innerHTML=html;
   }
@@ -1463,7 +1474,12 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       const res=await fetch('api/sina');
       if(!res.ok) return;
       const data=await res.json();
-      if(!data||!data.ok) return;
+      if(!data) return;
+      if(alphaEl&&data.alphapilot){
+        const a=data.alphapilot;
+        alphaEl.textContent=a.ok?`AlphaPilot：已取数（${a.tool||'MCP'}）`:a.configured?`AlphaPilot：已配置 OAuth，${a.error||'尚未验证行情'}`:a.enabled===false?'AlphaPilot：已关闭':'AlphaPilot：尚未授权；官方 OAuth 授权后可补缺。';
+      }
+      if(!data.ok){ if(pillEl) pillEl.textContent=`A+H 目标 ${data.ah_target||30} 对 · ${data.error||'数据暂不可用'}`; return; }
       if(pillEl){
         pillEl.textContent=`A+H 量价 + 市场透视 ${data.n||0} 组 · 拉取 ${data.pulled_at||'—'}`;
       }

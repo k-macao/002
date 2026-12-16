@@ -509,7 +509,7 @@ class SinaEndpointTest(unittest.TestCase):
 
     def test_sina_endpoint_shape(self):
         srv_port = free_port()
-        srv = start_server(srv_port)
+        srv = start_server(srv_port, {"SINA_TOKEN": "", "ALPHAPILOT": "0"})
         try:
             status, raw = request(f"http://127.0.0.1:{srv_port}",
                                   "GET", "/api/sina")
@@ -526,6 +526,7 @@ class SinaEndpointTest(unittest.TestCase):
             self.assertEqual(dc["ah_vp"]["metrics"]["pct"]["decimals"], 2)
             self.assertEqual([p["key"] for p in dc["periods"]],
                              ["week", "month", "quarter"])
+            self.assertEqual(data["ah_target"], 30)
             if data["ok"]:
                 self.assertGreater(data["n"], 0)
                 self.assertIsInstance(data.get("errors"), dict)
@@ -535,6 +536,24 @@ class SinaEndpointTest(unittest.TestCase):
                 # 测试环境无 SINA_TOKEN → ok=False 如实带 error；绝不 500
                 self.assertTrue(data.get("error"))
                 self.assertNotIn("ashare", data)
+        finally:
+            srv.terminate()
+            srv.wait(timeout=5)
+
+
+    def test_alphapilot_endpoint_reports_unconfigured(self):
+        srv_port = free_port()
+        srv = start_server(srv_port, {"ALPHAPILOT": "1", "ALPHAPILOT_ACCESS_TOKEN": "",
+                                      "ALPHAPILOT_REFRESH_TOKEN": "", "ALPHAPILOT_CLIENT_ID": ""})
+        try:
+            status, raw = request(f"http://127.0.0.1:{srv_port}", "GET", "/api/alphapilot?check=1")
+            self.assertEqual(status, 200)
+            data = json.loads(raw)
+            self.assertFalse(data["ok"])
+            self.assertFalse(data["configured"])
+            self.assertTrue(data["checked"])
+            self.assertIn("OAuth", data["error"])
+            self.assertEqual(data["datasets"], {"a": "kline/1d/cn", "h": "kline/1d/hk"})
         finally:
             srv.terminate()
             srv.wait(timeout=5)

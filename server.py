@@ -25,7 +25,8 @@ GET  /api/big-v（或 /api/bigv）「大 V 分析」结构化 AI 框架推演（
 GET  /api/radar 「AI 独立开发雷达」7 模块 + 心法（?format=prompt 取当日 AI 提示词）
 GET  /api/ah 「A+H 溢价看板」30 对 AH 现价与折溢价（模块内 900s 缓存）
 GET  /api/jin10 「金十快讯」实时快讯流（J10_TOKEN → MCP，公开快讯兜底，300s 缓存）
-GET  /api/sina 新浪财经 MCP 总报告：A+H 量价（ah_vp，日K周/月/季聚合）
+GET  /api/sina 新浪财经 MCP 总报告：A+H 30 对（ah_vp，周 AI + 周/月/季日K）
+GET  /api/alphapilot AlphaPilot OAuth/MCP 状态（?check=1 动态发现工具）
     + 市场透视七工具（SINA_TOKEN → X-Auth-Token；组级降级，300s 缓存）
     + display_config（sina_adapter 显示配置管道，前端动态渲染）
     + health（supervisor：degraded/probe_needed/consecutive）
@@ -47,6 +48,7 @@ from urllib.parse import parse_qs
 from urllib.request import Request, urlopen
 
 import ah_pairs
+import alphapilot_feeds
 import jin10_feeds
 import sina_mcp_feeds
 # 推送标题与 push_brief.py 共用同一常量，两条推送链路标题保持一致。
@@ -349,6 +351,14 @@ class Handler(SimpleHTTPRequestHandler):
             except Exception as error:
                 return self.send_json(HTTPStatus.OK, {"error": str(error)})
             return self.send_json(HTTPStatus.OK, report)
+        if path == "/api/alphapilot":
+            qs = parse_qs(query)
+            check = (qs.get("check") or [""])[0].strip().lower() in ("1", "true", "yes", "on")
+            try:
+                report = alphapilot_feeds.check() if check else alphapilot_feeds.status()
+            except Exception as error:
+                report = {"ok": False, "error": str(error)}
+            return self.send_json(HTTPStatus.OK, report)
         if path == "/api/sina":
             # 新浪财经 MCP 总报告：A+H 量价（ah_vp）+ 市场透视七组。
             # SINA_TOKEN → X-Auth-Token 会话鉴权；报告 300s + 按组 TTL 缓存；
@@ -571,7 +581,16 @@ class Handler(SimpleHTTPRequestHandler):
             brief, filtered = sensitive.filter_brief(brief)
             if filtered["dropped_count"]:
                 print(f"敏感词检测：{filtered['reason']}", flush=True)
-        content = sources.build_html(brief, review=sources.analyze_ashare(market_payload["market"]))
+        sina_mcp = None
+        if os.environ.get("SINA", "1").strip().lower() not in ("0", "false", "off", "no"):
+            try:
+                candidate = sina_mcp_feeds.overview_report(force=True)
+                if isinstance(candidate, dict) and candidate.get("ok"):
+                    sina_mcp = candidate
+            except Exception as error:
+                print(f"新浪MCP取数跳过：{error}", flush=True)
+        content = sources.build_html(brief, review=sources.analyze_ashare(market_payload["market"]),
+                                     sina_mcp=sina_mcp)
 
         # ── 推送前检查：去 AI 味（与 push_brief.py 同一套闸门，规则取自 Nutlope/hallmark）──
         # 支持前端临时切换模式：POST body {"deai_mode": ..., "humanizer_mode": ...}。

@@ -21,7 +21,7 @@
 A+H 量价（2026-12-13 三轮探针）：``globalStockKlineDaily``
 ``{market:cn|hk, symbol, num:"140", fq_type:"qfq"}`` → ``{"code":0,"data":[...]}``
 **倒序**日K（字段 day/open/high/low/close/volume/amount 全字符串），140 根
-覆盖约两季度；对子宇宙复用 ``ah_pairs.PAIRS`` 前三对（tx=sh…、h=01398.HK）。
+覆盖约两季度；对子宇宙复用 ``ah_pairs.PAIRS`` 全 30 对（tx=sh…、h=01398.HK）。
 周/月/季口径（本地聚合，公式公开）：
   - 涨跌幅 = 本周期末收盘 / 上一周期末收盘 − 1（进行中周期含最新收盘）
   - 量变   = 本周期日均成交量 / 上一周期日均成交量 − 1（日均口径，进行中周期公平）
@@ -35,12 +35,17 @@ A+H 量价（2026-12-13 三轮探针）：``globalStockKlineDaily``
   （r0..r3 与档位的映射无文档可证，不猜）。
 - 单工具失败 → 该组省略、其余照常（组级降级）；全部失败 → ok False。
 """
+import itertools
 import json
+import math
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.request import Request, urlopen
 
+import ah_analysis
+import alphapilot_feeds
 import sina_adapter as _adapter
 
 BASE = "https://mcp.finance.sina.com.cn/mcp-http"
@@ -52,9 +57,13 @@ TIMEOUT = 20.0
 MAX_RETRY = 2
 CACHE_TTL = 300.0
 TOP_N = 5                                      # 热榜类展示条数
-AH_TOP_N = 3                                   # A+H 量价展示对数（ah_pairs.PAIRS 前 N）
+AH_TOP_N = 30                                  # A+H 全量对数；按 ah_pairs.PAIRS 顺序
 KLINE_NUM = "140"                              # 日K根数：约两季度（探针实测满额返回）
 KLINE_TOOL = "globalStockKlineDaily"
+AH_WORKERS = 6                                 # 并发上限；共享同一 MCP 会话
+_RPC_IDS = itertools.count(2)
+_AH_SIDE_CACHE: dict = {}
+_AH_SIDE_TTL = 43200.0
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
@@ -130,7 +139,8 @@ def _rpc(payload: dict, session: str | None, token: str,
         new_session = rh.get("mcp-session-id") or rh.get("Mcp-Session-Id") \
             or session
         if status not in (200, 202):
-            raise _McpError(f"http {status}: {body[:160]}")
+            detail = body[:160].replace(token, "[redacted]") if token else body[:160]
+            raise _McpError(f"http {status}: {detail}")
         obj = _sse_payload(body)
         if obj is None:
             # notifications 常回空体 / 202
@@ -160,7 +170,7 @@ def _open_session() -> tuple[str, str]:
 
 def _tool_call(name: str, args: dict, session: str, token: str) -> str:
     """tools/call → 工具文本载荷（内层 JSON 或 var 字符串正文）。"""
-    payload = {"jsonrpc": "2.0", "id": int(time.time() * 1000) % 100000,
+    payload = {"jsonrpc": "2.0", "id": next(_RPC_IDS),
                "method": "tools/call",
                "params": {"name": name, "arguments": args}}
     obj, _ = _rpc(payload, session, token)
@@ -206,8 +216,11 @@ def _data_of(obj: dict):
 
 # ---------------------------------------------------------------- 组解析
 def _num(value):
+    if isinstance(value, bool) or value is None:
+        return None
     try:
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     except (TypeError, ValueError):
         return None
 
@@ -384,14 +397,17 @@ def _parse_kline(text: str) -> list[dict]:
             continue
         day = str(item.get("day") or "").strip()
         close, volume = _num(item.get("close")), _num(item.get("volume"))
-        if not day or close is None:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or close is None or close <= 0:
             continue
         bars.append({"day": day, "close": close,
-                     "volume": volume if volume is not None else 0.0})
+                     "volume": volume if volume is not None and volume >= 0 else None})
     if not bars:
         raise _McpError("kline no usable bars")
     bars.sort(key=lambda b: b["day"])
-    return bars
+    unique = {}
+    for bar in bars:
+        unique[bar["day"]] = bar
+    return list(unique.values())
 
 
 def _period_metric(bars: list[dict], gran: str) -> dict | None:
@@ -415,9 +431,13 @@ def _period_metric(bars: list[dict], gran: str) -> dict | None:
     if not prev_close:
         return None
     pct = (cur[-1]["close"] / prev_close - 1.0) * 100.0
-    cur_avg = sum(b["volume"] for b in cur) / len(cur)
-    prev_avg = sum(b["volume"] for b in prev) / len(prev)
-    vol_pct = (cur_avg / prev_avg - 1.0) * 100.0 if prev_avg else None
+    cur_vol = [b["volume"] for b in cur if b["volume"] is not None]
+    prev_vol = [b["volume"] for b in prev if b["volume"] is not None]
+    vol_pct = None
+    if len(cur_vol) == len(cur) and len(prev_vol) == len(prev) and sum(prev_vol) > 0:
+        cur_avg = sum(cur_vol) / len(cur_vol)
+        prev_avg = sum(prev_vol) / len(prev_vol)
+        vol_pct = (cur_avg / prev_avg - 1.0) * 100.0
     return {"pct": round(pct, 2),
             "vol_pct": round(vol_pct, 2) if vol_pct is not None else None,
             "period": cur_key, "prev_period": prev_key,
@@ -435,36 +455,131 @@ def _fetch_ah_side(session: str, token: str, market: str,
     return {"symbol": symbol, "as_of": bars[-1]["day"],
             "week": _period_metric(bars, "week"),
             "month": _period_metric(bars, "month"),
-            "quarter": _period_metric(bars, "quarter")}
+            "quarter": _period_metric(bars, "quarter"),
+            "source": "新浪财经MCP", "adjustment": "qfq"}
 
 
-def _fetch_ah_vp(session: str, token: str) -> dict:
-    """A+H 量价：PAIRS 前 AH_TOP_N 对 × A/H 两侧 × 周/月/季。
-
-    单侧失败该侧省略（entry 保留另一侧）；对子全失败抛 _McpError。
-    """
+def _pairs():
     import ah_pairs
-    pairs_out, side_errors = [], []
-    for pair in ah_pairs.PAIRS[:AH_TOP_N]:
-        entry = {"name": str(pair.get("name") or ""),
-                 "a": None, "h": None}
+    return list(ah_pairs.PAIRS[:AH_TOP_N])
+
+
+def _workers() -> int:
+    try:
+        return max(1, min(12, int(os.environ.get("SINA_AH_WORKERS", AH_WORKERS))))
+    except ValueError:
+        return AH_WORKERS
+
+
+def _alpha_symbols(missing):
+    symbols, markets = [], {}
+    for pair, side, _ in missing:
+        if side == "a":
+            value = str(pair.get("a") or "")
+            market = "cn"
+        else:
+            value = str(pair.get("h") or "")
+            market = "hk"
+        if value:
+            value = alphapilot_feeds.canonical_symbol(value, market)
+            symbols.append(value)
+            markets[value] = market
+    return symbols, markets
+
+
+def _fetch_ah_vp(session: str, token: str, force: bool = False, budget: int | None = None) -> dict:
+    """全 30 对并发取数。成功侧缓存，失败侧可在短 TTL 后重试；Alpha 只补缺。"""
+    pairs = _pairs()
+    entries = [{"name": str(p.get("name") or ""), "a": None, "h": None} for p in pairs]
+    by_index = {}
+    side_errors = []
+    for index, pair in enumerate(pairs):
         h_symbol = str(pair.get("h") or "").split(".")[0]
         for side, market, symbol in (("a", "cn", str(pair.get("tx") or "")),
                                      ("h", "hk", h_symbol)):
             if not symbol:
-                side_errors.append(f"{entry['name']}.{side}: no symbol")
+                side_errors.append(f"{entries[index]['name']}.{side}: no symbol")
                 continue
-            try:
-                entry[side] = _fetch_ah_side(session, token, market, symbol)
-            except _McpError as exc:
-                side_errors.append(f"{entry['name']}.{side}: {exc}")
-        if entry["a"] or entry["h"]:
-            pairs_out.append(entry)
-    if not pairs_out:
-        raise _McpError("; ".join(side_errors) or "no ah pairs")
-    return {"pairs": pairs_out, "n_pairs": len(pairs_out),
-            "periods": ["week", "month", "quarter"],
-            "errors": side_errors}
+            key = (market, symbol)
+            cached = _AH_SIDE_CACHE.get(key)
+            if not force and cached and time.time() - cached[0] < _AH_SIDE_TTL:
+                entries[index][side] = cached[1]
+            else:
+                by_index[(index, side)] = (market, symbol)
+    requested = list(by_index.items())
+    if budget is not None:
+        requested = requested[:max(0, budget)]
+    if session and budget is not None and len(requested) < len(by_index):
+        side_errors.append("fetch budget exceeded")
+    attempts = len(requested)
+    failures = {}
+
+    def fetch(item):
+        (index, side), (market, symbol) = item
+        try:
+            value = _fetch_ah_side(session, token, market, symbol)
+            return index, side, (market, symbol), value, ""
+        except Exception as exc:
+            return index, side, (market, symbol), None, str(exc)
+
+    if requested and session and token:
+        with ThreadPoolExecutor(max_workers=_workers()) as pool:
+            futures = [pool.submit(fetch, item) for item in requested]
+            for future in as_completed(futures):
+                index, side, key, value, error = future.result()
+                if value:
+                    _AH_SIDE_CACHE[key] = (time.time(), value)
+                    entries[index][side] = value
+                else:
+                    failures[(index, side)] = error
+    elif requested:
+        for (index, side), _ in requested:
+            failures[(index, side)] = "no Sina session"
+
+    missing = [(pairs[index], side, entries[index]) for index in range(len(pairs))
+               for side in ("a", "h") if not entries[index][side]]
+    alpha = alphapilot_feeds.status()
+    if missing and alphapilot_feeds.enabled() and alphapilot_feeds.is_configured():
+        symbols, markets = _alpha_symbols(missing)
+        try:
+            alpha = alphapilot_feeds.fetch_symbols(symbols, markets)
+        except Exception as exc:
+            alpha["error"] = alphapilot_feeds._safe_error(exc)
+        for pair, side, entry in missing:
+            raw = pair.get("a") if side == "a" else pair.get("h")
+            canonical = alphapilot_feeds.canonical_symbol(raw, "cn" if side == "a" else "hk")
+            value = (alpha.get("sides") or {}).get(canonical)
+            if isinstance(value, dict):
+                value = dict(value)
+                value.setdefault("source", "AlphaPilot")
+                value.setdefault("adjustment", "unknown")
+                entry[side] = value
+    for index, pair in enumerate(pairs):
+        for side in ("a", "h"):
+            if entries[index][side] is None:
+                key = (index, side)
+                if key in failures:
+                    side_errors.append(f"{pair.get('name')}.{side}: {failures[key]}")
+                elif not (pair.get("a") if side == "a" else pair.get("h")):
+                    continue
+                elif session and budget is not None and len(requested) < len(by_index):
+                    side_errors.append(f"{pair.get('name')}.{side}: fetch budget exceeded")
+                elif alpha.get("errors", {}).get(alphapilot_feeds.canonical_symbol(
+                        pair.get("a") if side == "a" else pair.get("h"), "cn" if side == "a" else "hk")):
+                    side_errors.append(f"{pair.get('name')}.{side}: AlphaPilot no data")
+    covered = sum(bool(e["a"] or e["h"]) for e in entries)
+    if not covered:
+        raise _McpError("; ".join(side_errors) or alpha.get("error") or "no ah pairs")
+    complete = sum(bool(e["a"] and e["h"]) for e in entries)
+    group = {"pairs": entries, "n_pairs": len(entries), "expected_pairs": len(pairs),
+             "covered_pairs": covered, "complete_pairs": complete,
+             "periods": ["week", "month", "quarter"], "errors": side_errors,
+             "alphapilot": {k: v for k, v in alpha.items() if k != "sides"},
+             "attempts": attempts, "sina_sides": sum(1 for e in entries for side in ("a", "h")
+                                                    if (e[side] or {}).get("source") == "新浪财经MCP"),
+             "alpha_sides": sum(1 for e in entries for side in ("a", "h")
+                                                 if (e[side] or {}).get("source") == "AlphaPilot")}
+    return ah_analysis.analyze_group(group)
 
 
 # ---------------------------------------------------------------- 总取数
@@ -494,9 +609,12 @@ def plan() -> list[tuple[str, str, dict, object]]:
 
 
 def _base() -> dict:
+    display = _adapter.ADAPTER.display_config()
+    display["ah_target"] = AH_TOP_N
     return {"ok": False, "via": "mcp", "n": 0, "pulled_at": "",
-            "errors": {}, "error": "",
-            "display_config": _adapter.ADAPTER.display_config(),
+            "errors": {}, "error": "", "ah_target": AH_TOP_N,
+            "alphapilot": alphapilot_feeds.status(),
+            "display_config": display,
             "health": {"degraded": [], "probe_needed": [], "consecutive": {}}}
 
 
@@ -508,15 +626,19 @@ def overview(force: bool = False) -> dict:
 
     - registry 驱动：组清单/参数/解析器来自 sina_adapter（唯一事实源）
     - 按组 TTL：单次组 300s、ah_vp 43200s（日K 按 as_of 收敛）
-    - fetch 预算：单轮 ≤ adapter.fetch_budget（7 单次 + 6 日K）
+    - fetch 预算：单轮 ≤ adapter.fetch_budget（7 单次 + 60 日K，缓存命中不计）
     - ``force=True`` 绕过组缓存（回归/探针用）
     """
     base = _base()
+    session = token = ""
+    session_error = ""
     try:
         session, token = _open_session()
     except _McpError as exc:
-        base["error"] = str(exc)
-        return base
+        session_error = str(exc)
+        if not (alphapilot_feeds.enabled() and alphapilot_feeds.is_configured()):
+            base["error"] = str(exc)
+            return base
 
     budget = _adapter.ADAPTER.fetch_budget
     used = 0
@@ -527,6 +649,8 @@ def overview(force: bool = False) -> dict:
     now = time.time()
 
     for key, tool, args, parse in plan():
+        if not session:
+            continue
         cached = _GROUP_CACHE.get(key)
         if not force and cached and now - cached[0] < ttl_by_key[key]:
             report[key] = cached[1]
@@ -546,23 +670,30 @@ def overview(force: bool = False) -> dict:
             report["errors"][key] = str(exc)
         except Exception as exc:                      # 解析兜底，不中断其余组
             report["errors"][key] = f"{type(exc).__name__}: {exc}"
-    # A+H 量价（多调用组：3 对 × A/H 两侧日K → 周/月/季）
+    # A+H 量价（多调用组：全 30 对 × A/H 两侧日K → 周/月/季）
     ah_ttl = ttl_by_key["ah_vp"]
     ah_cached = _GROUP_CACHE.get("ah_vp")
-    if not force and ah_cached and now - ah_cached[0] < ah_ttl:
+    if not force and ah_cached and now - ah_cached[0] < (ah_ttl if ah_cached[1].get("complete_pairs") == len(_pairs()) else min(CACHE_TTL, ah_ttl)):
         report["ah_vp"] = ah_cached[1]
-    elif used >= budget:
-        report["errors"]["ah_vp"] = "fetch budget exceeded"
     else:
         try:
-            used += 1
-            parsed = _fetch_ah_vp(session, token)
+            refresh_sides = force or bool(ah_cached and ah_cached[1].get("complete_pairs") == len(_pairs())
+                                          and now - ah_cached[0] >= ah_ttl)
+            parsed = _fetch_ah_vp(session, token, force=refresh_sides, budget=max(0, budget - used) if session else 0)
+            used += parsed.get("attempts", 0)
             _GROUP_CACHE["ah_vp"] = (now, parsed)
             report["ah_vp"] = parsed
         except _McpError as exc:
             report["errors"]["ah_vp"] = str(exc)
         except Exception as exc:
             report["errors"]["ah_vp"] = f"{type(exc).__name__}: {exc}"
+    report["fetch_used"] = used
+    if "ah_vp" in report:
+        report["alphapilot"] = report["ah_vp"].get("alphapilot", report["alphapilot"])
+    if session_error:
+        report["sina_error"] = session_error
+    if "ah_vp" not in report and alphapilot_feeds.enabled() and alphapilot_feeds.is_configured():
+        report["alphapilot"]["error"] = report["errors"].get("ah_vp", "")
 
     # supervisor：degraded = 本轮失败；probe_needed = 连续失败 ≥2 或 playbook
     # 未覆盖该组（Phase3 知识缺失 → 首败即建议探针）
@@ -621,6 +752,7 @@ def clear_cache() -> None:
     """清报告缓存 + 组缓存 + supervisor 计数（回归/测试）。"""
     _CACHE.update({"done": False, "report": None, "at": 0.0})
     _GROUP_CACHE.clear()
+    _AH_SIDE_CACHE.clear()
     _HEALTH["consecutive"].clear()
     _HEALTH["degraded"] = []
     _HEALTH["probe_needed"] = []

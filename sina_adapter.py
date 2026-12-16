@@ -172,7 +172,7 @@ SPECS: tuple[ToolSpec, ...] = (
             "transcnt": _m("transcnt", "成交笔数", "none", "", 1),
         },
     ),
-    # A+H 量价：多调用组（ah_pairs.PAIRS 前 N 对 × A/H 两侧日K → 周/月/季）
+    # A+H 量价：多调用组（ah_pairs.PAIRS 全 30 对 × A/H 两侧日K → 周/月/季）
     ToolSpec(
         key="ah_vp", tool="globalStockKlineDaily",
         args={"num": "140", "fq_type": "qfq"},
@@ -187,10 +187,10 @@ SPECS: tuple[ToolSpec, ...] = (
     ),
 )
 
-# 周期定义（ISO 周 / 月 / 季）与档位映射：0=季，1=+月，2=+周
+# 周期定义（ISO 周 / 月 / 季）与档位映射：0=周，1=+月，2=+季（周必保）
 PERIODS: tuple[tuple[str, str], ...] = (("week", "周"), ("month", "月"),
                                         ("quarter", "季"))
-PERIOD_LEVEL: dict[str, int] = {"quarter": 0, "month": 1, "week": 2}
+PERIOD_LEVEL: dict[str, int] = {"week": 0, "month": 1, "quarter": 2}
 SIDES: tuple[tuple[str, str], ...] = (("a", "A"), ("h", "H"))
 
 
@@ -205,7 +205,7 @@ class SinaAdapter:
     period_level: dict[str, int] = field(
         default_factory=lambda: dict(PERIOD_LEVEL))
     sides: tuple[tuple[str, str], ...] = SIDES
-    fetch_budget: int = 13                     # 7 单次 + 3 对 × 2 侧日K
+    fetch_budget: int = 67                     # 7 单次 + 30 对 × 2 侧日K
     report_ttl: float = 300.0                  # 报告级缓存
     probe_needed_after: int = 2                # 连续失败 N 次 → 建议探针
     playbook_path: str = PLAYBOOK_PATH
@@ -266,6 +266,7 @@ class SinaAdapter:
         out["periods"] = self.periods_public()
         out["sides"] = [{"key": key, "label": label}
                         for key, label in self.sides]
+        out["ah_target"] = 30
         return out
 
     def periods_public(self) -> list[dict]:

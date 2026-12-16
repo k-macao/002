@@ -3442,21 +3442,22 @@ class SinaAhCardTest(unittest.TestCase):
 
     def test_level_gates_periods(self):
         # 档位由容量收敛决定（超长才降档）：动态定位 L0/L1/L2 的 cap。
-        # L0：cap 极小 → plans 耗尽停在 level0，只出季。
+        # L0：cap 极小 → 周与逐对 AI 必保；月/季可收敛。
         lvl0 = self._render(sina_mcp=self.MCP, max_length=1)
         seg = lvl0[lvl0.index("新浪财经 · A+H 量价"):]
-        self.assertIn("季 -0.40%", seg[:1500])
-        self.assertNotIn("周 +1.20%", seg[:1500])
+        self.assertIn("周 +1.20%", seg[:1500])
+        self.assertIn("工商银行·AI 周解读", seg[:1500])
         self.assertNotIn("月 +3.10%", seg[:1500])
+        self.assertNotIn("季 -0.40%", seg[:1500])
         # L2：cap 足够 → 周/月/季全出。
         lvl2 = self._render(sina_mcp=self.MCP, max_length=10 ** 6)
         self.assertIn("周 +1.20%", lvl2)
         self.assertIn("月 +3.10%", lvl2)
-        # L1：cap = len(L2)-1 → L2 放不下、L1 必放得下（L1 比 L2 只少周行）。
+        # L1：cap = len(L2)-1 → L2 放不下、L1 必放得下（L1 比 L2 只少季）。
         lvl1 = self._render(sina_mcp=self.MCP, max_length=len(lvl2) - 1)
-        self.assertNotIn("周 +1.20%", lvl1)
+        self.assertIn("周 +1.20%", lvl1)
         self.assertIn("月 +3.10%", lvl1)
-        self.assertIn("季 -0.40%", lvl1)
+        self.assertNotIn("季 -0.40%", lvl1)
 
     def test_omitted_when_bad(self):
         for bad in (None, {}, {"ok": False}, {"ok": True},

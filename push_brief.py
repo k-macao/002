@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""每日简报推送脚本：供 GitHub Actions 定时（12:30 / 19:30 北京时间）或手动触发。
+"""每日简报推送脚本：供 GitHub Actions 定时（09:00 / 12:30 / 19:30 北京时间／澳门时间）或手动触发。
 
 用法：
     PUSHPLUS_TOKEN=xxx python3 push_brief.py
@@ -366,17 +366,15 @@ def main():
         except Exception as error:
             print(f"金十快讯取数跳过：{error}", flush=True)
 
-    # 新浪财经 · 重要指标：SINA=0 关闭；hq 失败 → ok=False → 整卡省略。
-    # 内容超单页上限时由下方既有分页机制逐页发送。
-    # 新浪财经（新浪 MCP 总报告）：A+H 量价（替换原 hq 重要指标卡）+ 市场透视
-    # 七红圈工具；SINA=0 关闭；SINA_TOKEN 缺失 → ok False 两卡整省略。
+    # 新浪财经（MCP 总报告）：A+H 30 对逐对一周 AI 量价 + 市场透视七组。
+    # SINA=0 关闭；SINA_TOKEN 缺失时可用已授权 AlphaPilot 兜底；两者无数据则省略。
     sina_mcp_report = None
     sina_enabled = os.environ.get("SINA", "1").strip().lower() not in (
         "0", "false", "off", "no")
     if sina_enabled:
         try:
             import sina_mcp_feeds
-            candidate = sina_mcp_feeds.overview_report()
+            candidate = sina_mcp_feeds.overview_report(force=True)
             if isinstance(candidate, dict) and candidate.get("ok"):
                 sina_mcp_report = candidate
         except Exception as error:
