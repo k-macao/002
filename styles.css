@@ -30,6 +30,23 @@
   --mono: "SF Mono", Menlo, Consolas, "Courier New", monospace;
 }
 
+@font-face {
+  font-family: "Sina AH SC";
+  src: url("fonts/sina-ah-sc.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Sina AH Mono";
+  src: url("fonts/sina-ah-mono.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+3400-9FFF;
+}
+
 * { box-sizing: border-box; }
 
 html {
@@ -1492,3 +1509,110 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
   white-space: pre;
 }
 .fx-closing { margin: 8px 0 0; font-size: 12px; line-height: 1.7; color: var(--ink-soft); }
+
+/* 新浪财经 A+H 量价：深色表头 / 交替对子底 / 字符零轴图；所有数值仍以文字可读。 */
+#sinaAhCard {
+  font-family: "Sina AH SC", var(--body-font);
+  --ah-ink: #172019;
+  --ah-muted: #52614f;
+  --ah-up: #28651f;
+  --ah-down: #a52e36;
+  --ah-line: #d8e3cc;
+  --ah-odd: #f1f6e9;
+  --ah-even: var(--paper);
+  --ah-ai-odd: #e5efda;
+  --ah-ai-even: #edf3e6;
+}
+.sina-ah-overview { margin: 10px 0 8px; padding: 9px 10px; border: 1px solid var(--ah-line); border-radius: 9px; background: #f1f6e9; color: var(--ah-ink); }
+.sina-ah-overview-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; font-size: 11px; }
+.sina-ah-overview-title b { font-size: 12px; }
+.sina-ah-overview-title > span { color: var(--ah-muted); }
+.sina-ah-overview-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-top: 7px; }
+.sina-ah-stat { min-width: 0; padding: 3px 4px; border-radius: 4px; background: var(--paper); text-align: center; }
+.sina-ah-stat i { display: block; color: var(--ah-muted); font-size: 9px; font-style: normal; white-space: nowrap; }
+.sina-ah-stat b { display: block; font: 800 15px/1.15 var(--mono); }
+.sina-ah-stat[data-status="up"] b { color: var(--ah-up); }
+.sina-ah-stat[data-status="down"] b { color: var(--ah-down); }
+.sina-ah-stat[data-status="mixed"] b { color: #855300; }
+.sina-ah-stat[data-status="flat"] b, .sina-ah-stat[data-status="missing"] b { color: var(--ah-muted); }
+.sina-ah-stack { display: flex; height: 8px; margin-top: 7px; overflow: hidden; border-radius: 4px; background: #e0e6d9; }
+.sina-ah-stack > span { display: block; min-width: 0; height: 100%; }
+.sina-ah-stack > span + span { border-left: 1px solid var(--paper); }
+.sina-ah-stack [data-status="up"] { background: #6ca62e; }
+.sina-ah-stack [data-status="down"] { background: #bc4a50; }
+.sina-ah-stack [data-status="mixed"] { background: #e0a53d; }
+.sina-ah-stack [data-status="flat"] { background: #72816b; }
+.sina-ah-stack [data-status="missing"] { background: #a1aaa1; }
+.sina-ah-stack .sina-ah-stack-empty { width: 100%; height: 100%; color: transparent; font-size: 0; }
+.sina-ah-legend { display: flex; flex-wrap: wrap; gap: 3px 11px; margin: 8px 0; color: var(--ah-muted); font-size: 10px; line-height: 1.5; }
+.sina-ah-legend span { white-space: nowrap; }
+.sina-ah-legend b { color: var(--ah-ink); font-family: var(--mono); }
+.sina-ah-legend .sina-ah-up { color: var(--ah-up); }
+.sina-ah-legend .sina-ah-down { color: var(--ah-down); }
+.sina-ah-table-wrap { overflow-x: auto; border: 1px solid var(--ah-line); border-radius: 9px; scrollbar-color: #9ab77c #edf3e6; }
+.sina-ah-table-wrap:focus-visible { outline: 2px solid var(--ah-up); outline-offset: 3px; }
+.sina-ah-table { width: 100%; min-width: 640px; border-collapse: separate; border-spacing: 0; table-layout: fixed; color: var(--ah-ink); font-size: 11px; line-height: 1.4; }
+.sina-ah-table th, .sina-ah-table td { padding: 5px 6px; text-align: left; vertical-align: middle; border-bottom: 1px solid #e0e8d9; }
+.sina-ah-table thead th { position: sticky; top: 0; z-index: 1; background: var(--ah-ink); color: var(--on-dark); font-size: 10px; white-space: nowrap; }
+.sina-ah-table thead th:first-child { width: 18%; }
+.sina-ah-table thead th:nth-child(2), .sina-ah-table thead th:nth-child(3), .sina-ah-table thead th:nth-child(4) { width: 13%; }
+.sina-ah-table thead th:nth-child(5) { width: 22%; }
+.sina-ah-table thead th:nth-child(6) { width: 21%; }
+.sina-ah-odd .sina-ah-side { background: var(--ah-odd); }
+.sina-ah-even .sina-ah-side { background: var(--ah-even); }
+.sina-ah-side[data-side="a"] .sina-ah-name { border-left: 3px solid #6d9b28; }
+.sina-ah-side[data-side="h"] .sina-ah-name { border-left: 3px solid #386582; }
+.sina-ah-name { white-space: nowrap; }
+.sina-ah-name b { font-size: 11px; }
+.sina-ah-code { display: block; margin-top: 1px; color: var(--ah-muted); font: 9px/1.2 var(--mono); }
+.sina-ah-period-label { display: none; }
+.sina-ah-metric { white-space: nowrap; }
+.sina-ah-value { font: 800 11px/1.2 var(--mono); }
+.sina-ah-volume { display: block; margin-top: 1px; font: 9px/1.2 var(--mono); }
+.sina-ah-up { color: var(--ah-up); }
+.sina-ah-down { color: var(--ah-down); }
+.sina-ah-flat, .sina-ah-missing { color: var(--ah-muted); }
+.sina-ah-chart { white-space: nowrap; }
+.sina-ah-chart-line { display: flex; align-items: center; gap: 3px; color: var(--ah-muted); font-size: 9px; line-height: 1.15; }
+.sina-ah-chart-glyph { display: inline-block; min-width: 11ch; border-radius: 3px; padding: 0 2px; color: inherit; font: 11px/1.15 var(--mono); letter-spacing: 0; }
+.sina-ah-chart-line[data-tone="up"] .sina-ah-chart-glyph { color: var(--ah-up); background: #e1f0ce; }
+.sina-ah-chart-line[data-tone="down"] .sina-ah-chart-glyph { color: var(--ah-down); background: #f6e4e5; }
+.sina-ah-chart-line[data-tone="flat"] .sina-ah-chart-glyph { color: var(--ah-ink); background: #e8ede3; }
+.sina-ah-chart-line[data-tone="missing"] .sina-ah-chart-glyph { color: var(--ah-muted); background: #edf0eb; }
+.sina-ah-source { color: var(--ah-muted); white-space: nowrap; }
+.sina-ah-source small { display: block; margin-top: 1px; font: 9px/1.2 var(--mono); }
+.sina-ah-ai td { padding: 4px 6px; color: var(--ah-ink); line-height: 1.4; }
+.sina-ah-odd .sina-ah-ai { background: var(--ah-ai-odd); }
+.sina-ah-even .sina-ah-ai { background: var(--ah-ai-even); }
+.sina-ah-ai b { color: var(--ah-ink); font-size: 10px; }
+.sina-ah-risk { color: var(--ah-muted); font-size: 9px; }
+.sina-ah-pair:last-child .sina-ah-ai td { border-bottom: 0; }
+@media (max-width: 620px) {
+  .sina-ah-table { min-width: 0; table-layout: auto; }
+  .sina-ah-table, .sina-ah-table tbody { display: block; }
+  .sina-ah-table thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+  .sina-ah-table tbody + tbody { border-top: 1px solid #b9cba8; }
+  .sina-ah-side { display: grid; grid-template-columns: minmax(78px, .9fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "name week chart" "source month quarter"; }
+  .sina-ah-side th, .sina-ah-side td { display: block; min-width: 0; padding: 4px 5px; border: 0; }
+  .sina-ah-side + .sina-ah-side { border-top: 1px dashed #d3dfc7; }
+  .sina-ah-name { grid-area: name; }
+  .sina-ah-metric[data-period="week"] { grid-area: week; }
+  .sina-ah-metric[data-period="month"] { grid-area: month; }
+  .sina-ah-metric[data-period="quarter"] { grid-area: quarter; }
+  .sina-ah-period-label { display: inline; color: var(--ah-muted); font-size: 9px; }
+  .sina-ah-chart { grid-area: chart; }
+  .sina-ah-source { grid-area: source; font-size: 9px; }
+  .sina-ah-chart-glyph { font-size: 10px; }
+  .sina-ah-text-wrap .sina-ah-text { padding-inline: 6px; font-size: 10px; }
+  .sina-ah-ai, .sina-ah-ai td { display: block; }
+  .sina-ah-ai td { padding: 5px 6px; }
+  .sina-ah-ai b { display: block; }
+}
+
+.sina-ah-text-wrap { margin: 9px 0; border: 1px solid #172019; border-radius: 8px; background: #172019; color: var(--on-dark); }
+.sina-ah-text-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid #40533a; }
+.sina-ah-text-head b { font-size: 11px; }
+.sina-ah-copy { padding: 2px 6px; border: 1px solid #a7cf70; border-radius: 4px; background: transparent; color: #e8f6ce; font-size: 10px; cursor: pointer; }
+.sina-ah-copy:hover { background: #31442a; }
+.sina-ah-copy:focus-visible { outline: 2px solid #b5e61d; outline-offset: 2px; }
+.sina-ah-text { max-height: 180px; margin: 0; padding: 6px 8px; overflow: auto; color: #edf6e4; font: 11px/1.4 "Sina AH Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Courier New", monospace; scrollbar-color: #6d9b28 #172019; white-space: pre; }

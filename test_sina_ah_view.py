@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""新浪 A+H 字符表格、图形与推送分页（离线）。"""
+from html import unescape
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+import unittest
+
+import ah_analysis
+import ah_pairs
+import push_brief
+import sina_ah_view as view
+
+ROOT = Path(__file__).resolve().parent
+
+
+class TableParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+        self.errors = []
+        self.pairs = []
+        self.sides = []
+        self.ai = 0
+        self.tables = 0
+        self.heads = 0
+        self.periods = []
+        self.row_colors = []
+        self.overviews = 0
+        self.summaries = 0
+        self.texts = 0
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag in ('table', 'tbody', 'tr'):
+            self.stack.append(tag)
+        if tag == 'table':
+            self.tables += 1
+        if tag == 'thead':
+            self.heads += 1
+        if tag == 'tbody' and 'data-pair' in attrs:
+            self.pairs.append(attrs['data-pair'])
+        if tag == 'tr' and 'data-side' in attrs:
+            self.sides.append(attrs['data-side'])
+            if attrs.get('bgcolor'):
+                self.row_colors.append(attrs['bgcolor'])
+        if tag == 'tr' and attrs.get('data-ai'):
+            self.ai += 1
+        if tag == 'td' and 'data-period' in attrs:
+            self.periods.append(attrs['data-period'])
+        if attrs.get('data-sina-ah-overview'):
+            self.overviews += 1
+        if attrs.get('data-sina-ah-summary'):
+            self.summaries += 1
+        if attrs.get('data-sina-ah-text'):
+            self.texts += 1
+
+    def handle_endtag(self, tag):
+        if tag in ('table', 'tbody', 'tr'):
+            if not self.stack or self.stack[-1] != tag:
+                self.errors.append(f'unbalanced {tag}: {self.stack}')
+            else:
+                self.stack.pop()
+
+
+def parse(markup):
+    parser = TableParser()
+    parser.feed(markup)
+    parser.close()
+    return parser
+
+
+def pair(name='工商银行', a=1.2, h=-0.8, volume=-5.3):
+    return {'name': name,
+            'a': {'week': {'pct': a, 'vol_pct': volume}, 'source': '新浪财经MCP', 'as_of': '2026-12-11'},
+            'h': {'week': {'pct': h, 'vol_pct': 2.1}, 'source': 'AlphaPilot', 'as_of': '2026-12-11'}}
+
+
+class CharacterChartTest(unittest.TestCase):
+    def test_signed_bars_and_missing(self):
+        self.assertEqual(view.bar(None), '—')
+        self.assertEqual(view.bar(float('nan')), '—')
+        self.assertEqual(view.bar(0), '·····┼·····')
+        self.assertEqual(view.bar(.2), '·····│▰····')
+        self.assertEqual(view.bar(-2.1), '··▰▰▰│·····')
+        self.assertEqual(view.bar(99), '·····│▰▰▰▰▰')
+        self.assertEqual(view.pct(None), '—')
+        self.assertEqual(view.pct(0), '0.00%')
+        self.assertEqual(view.pct(-0.0), '0.00%')
+        self.assertEqual(view.pct(1.2), '+1.20%')
+        self.assertEqual(view.pct(-5.3), '-5.30%')
+
+    def test_copyable_character_table(self):
+        rows = [pair('工商银行', 1.2, -0.8), pair('中国银行', None, None)]
+        rows[1]['a']['week']['vol_pct'] = rows[1]['h']['week']['vol_pct'] = None
+        text = view.text_table(rows)
+        self.assertIn('│A 周价 / 量', text)
+        self.assertIn('工商银行', text)
+        self.assertIn('+1.20% / -5.30%', text)
+        self.assertIn('— / —', text)
+        self.assertIn('分歧', text)
+        self.assertIn('缺数', text)
+        self.assertIn('待行情', view.text_table(rows, static=True))
+        rows[0]['ai'] = {}
+        self.assertIn('分歧', view.text_table(rows))
+        rows[0]['a']['week'].update(pct=100, vol_pct=-100)
+        aligned = [line.split('│') for line in view.text_table(rows).splitlines() if '│' in line]
+        for field in range(3):
+            self.assertEqual(len({view._width(line[field]) for line in aligned}), 1)
+
+    def test_overview_counts_missing_not_zero(self):
+        pairs = [pair('同涨', 1, 2), pair('同跌', -1, -2), pair('分歧', 1, -2),
+                 pair('持平', 0, 0), pair('单边', 1, None), pair('缺数', None, None)]
+        self.assertEqual(view.overview(pairs), {'up': 1, 'down': 1, 'mixed': 1, 'flat': 1,
+                                                'missing': 2, 'total': 6, 'complete': 4})
+        self.assertEqual(view.tone(None), 'missing')
+        self.assertEqual(view.tone(0), 'flat')
+
+
+class PushTableTest(unittest.TestCase):
+    def test_table_stripes_graphs_and_escaping(self):
+        first = pair('<测试>', 1.2, -0.8)
+        first['a']['month'] = {'pct': 3.1, 'vol_pct': None}
+        second = pair('中国银行', -1, -2)
+        second['h'] = None
+        out = view.push_html({'pairs': [first, second], 'n_pairs': 2, 'complete_pairs': 1,
+                              'expected_pairs': 2, 'sina_sides': 2, 'alpha_sides': 1},
+                             pulled_at='10:10')
+        parsed = parse(out)
+        self.assertFalse(parsed.errors)
+        self.assertFalse(parsed.stack)
+        self.assertEqual(parsed.pairs, ['<测试>', '中国银行'])
+        self.assertEqual(parsed.sides, ['a', 'h', 'a', 'h'])
+        self.assertEqual(parsed.ai, 2)
+        self.assertEqual(parsed.row_colors, ['#f1f6e9', '#f1f6e9', '#ffffff', '#ffffff'])
+        self.assertIn('&lt;测试&gt;·A', out)
+        self.assertNotIn('<测试>', out)
+        self.assertIn('周 +1.20%（量-5.30%）', out)
+        self.assertIn('月 +3.10%（量—）', out)
+        self.assertIn('周 —', out)
+        self.assertIn('·····│▰▰···', out)
+        self.assertIn('▰▰▰▰▰│·····', out)
+        self.assertIn('AlphaPilot', out)
+        self.assertIn('2026-12-11', out)
+        self.assertIn('双边 1/2', out)
+        self.assertIn('data-chart="week"', out)
+        self.assertIn('data-sina-ah-text="true"', out)
+        self.assertIn('A+H 量价字符表', out)
+
+    def test_levels_keep_week_and_ai(self):
+        data = {'pairs': [pair()]}
+        data['pairs'][0]['a'].update(month={'pct': 3.1, 'vol_pct': 2},
+                                     quarter={'pct': -0.4, 'vol_pct': -8.1})
+        for level, expected in ((0, ['week']), (1, ['week', 'month']),
+                                (2, ['week', 'month', 'quarter'])):
+            parsed = parse(view.push_html(data, level=level, periods=view.PERIODS[:level + 1]))
+            self.assertEqual(parsed.periods, expected * 2)
+            self.assertEqual(parsed.ai, 1)
+            self.assertEqual(parsed.sides, ['a', 'h'])
+
+    def test_pagination_keeps_all_pairs_and_tables_intact(self):
+        pairs = [pair(item['name'], 1 if index % 2 else -1, -1 if index % 2 else 1)
+                 for index, item in enumerate(ah_pairs.PAIRS)]
+        for entry in pairs:
+            entry['a']['month'] = {'pct': 2, 'vol_pct': 3}
+            entry['a']['quarter'] = {'pct': -2, 'vol_pct': -3}
+        group = ah_analysis.analyze_group({'pairs': pairs, 'n_pairs': 30}, llm=False)
+        html = view.push_html(group, level=2)
+        head = '<style>x</style><div class="bg">'
+        pages = push_brief.paginate_content(head + html + '</div>', 8000)
+        self.assertGreater(len(pages), 1)
+        names = []
+        for page in pages:
+            self.assertLessEqual(len(page), 8000)
+            parsed = parse(page)
+            self.assertFalse(parsed.errors)
+            self.assertFalse(parsed.stack)
+            self.assertEqual(parsed.tables, parsed.heads)
+            self.assertEqual(parsed.ai, len(parsed.pairs))
+            names.extend(parsed.pairs)
+        self.assertEqual(names, [item['name'] for item in ah_pairs.PAIRS])
+        self.assertEqual(sum(parse(page).summaries for page in pages), 1)
+        self.assertEqual(sum(parse(page).overviews for page in pages), 1)
+        self.assertEqual(sum(parse(page).texts for page in pages), 1)
+
+
+class PageSkeletonTest(unittest.TestCase):
+    def test_static_directory_is_a_table_not_fake_quotes(self):
+        markup = (ROOT / 'index.html').read_text(encoding='utf-8')
+        parsed = parse(markup)
+        self.assertEqual(parsed.pairs, [item['name'] for item in ah_pairs.PAIRS])
+        self.assertEqual(parsed.sides, ['a', 'h'] * 30)
+        self.assertEqual(parsed.ai, 30)
+        self.assertEqual(parsed.periods, ['week', 'month', 'quarter'] * 60)
+        self.assertIn('data-state="pending"', markup)
+        self.assertIn('sina_ah_view.js', markup)
+        self.assertIn('周量价待行情接口', markup)
+        self.assertIn('id="sinaAhText"', markup)
+        self.assertIn('id="sinaAhCopy"', markup)
+        self.assertIn('待行情', markup)
+        pre = re.search(r'<pre[^>]*id="sinaAhText"[^>]*>(.*?)</pre>', markup, re.S)
+        self.assertIsNotNone(pre)
+        directory = [{'name': item['name']} for item in ah_pairs.PAIRS]
+        self.assertEqual(unescape(pre.group(1)), view.text_table(directory, static=True))
+        self.assertNotIn('周 +1.20%', markup)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

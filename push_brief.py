@@ -54,6 +54,7 @@
 """
 import json
 import os
+import re
 from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -166,6 +167,44 @@ def _top_level_blocks(body: str) -> list[str]:
     return blocks
 
 
+def _split_sina_ah_card(block: str, available: int) -> list[str]:
+    """超长 A+H 卡按完整对子拆分，重复表头但不重复共振汇总。"""
+    if 'data-sina-ah-part=' not in block:
+        return []
+    table = block.find('<table class="sina-ah-push-table"')
+    if table < 0:
+        return []
+    open_end = block.find('>', table)
+    close = block.find('</table>', open_end)
+    if open_end < 0 or close < 0:
+        return []
+    pairs = list(re.finditer(r'<tbody data-pair="[^"]*">.*?</tbody>', block[open_end + 1:close], re.S))
+    if len(pairs) < 2:
+        return []
+    prefix = block[:open_end + 1]
+    head = block[open_end + 1:open_end + 1 + pairs[0].start()]
+    suffix = block[close:]
+    continuation = re.sub(r'<div class="ev" data-sina-ah-(?:summary|overview)="true">.*?</div>',
+                          '', prefix, flags=re.S)
+    continuation = continuation.replace('<span class="tag">新浪财经 · A+H 量价</span>',
+                                        '<span class="tag">A+H 量价续表</span>')
+    chunks, current = [], []
+    for match in pairs:
+        pair = match.group(0)
+        base = prefix if not chunks else continuation
+        if current and len(base) + len(head) + sum(map(len, current)) + len(pair) + len(suffix) > available:
+            chunks.append(base + head + ''.join(current) + suffix)
+            current = []
+            base = continuation
+        if len(base) + len(head) + len(pair) + len(suffix) > available:
+            return []
+        current.append(pair)
+    if current:
+        base = prefix if not chunks else continuation
+        chunks.append(base + head + ''.join(current) + suffix)
+    return chunks if len(chunks) > 1 else []
+
+
 def paginate_content(content: str, cap: int) -> list[str]:
     """推送分页：超 ``cap`` 时按顶层卡片边界切分，每页 ≤ cap。
 
@@ -193,8 +232,9 @@ def paginate_content(content: str, cap: int) -> list[str]:
     pieces: list[str] = []
     for block in blocks:
         if len(block) > available:
-            pieces.extend(block[offset:offset + available]
-                          for offset in range(0, len(block), available))
+            split = _split_sina_ah_card(block, available)
+            pieces.extend(split or [block[offset:offset + available]
+                                    for offset in range(0, len(block), available)])
         else:
             pieces.append(block)
     pages: list[list[str]] = []

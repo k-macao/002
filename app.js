@@ -1348,11 +1348,18 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
    server.py 可用时用 /api/sina 覆盖，静态托管保留骨架与口径说明。 */
 (function(){
   const ahBox=document.getElementById('sinaAhList');
+  const ahOverview=document.getElementById('sinaAhOverview');
+  const ahText=document.getElementById('sinaAhText');
+  const ahCopy=document.getElementById('sinaAhCopy');
   const mcpBox=document.getElementById('sinaMcpList');
   const ahSummary=document.getElementById('sinaAhSummary');
   const mcpSummary=document.getElementById('sinaMcpSummary');
   const pillEl=document.getElementById('sinaPill');
-  const alphaEl=document.getElementById('alphaPilotStatus');
+  const alphaEl=document.getElementById('alphaPilotText')||document.getElementById('alphaPilotStatus');
+  const directory={};
+  if(ahBox) ahBox.querySelectorAll('tbody[data-pair]').forEach(row=>{
+    directory[row.dataset.pair]={a:row.dataset.codeA||'',h:row.dataset.codeH||''};
+  });
   if(!ahBox && !mcpBox) return;
   function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function pctText(v,dec){ const d=(typeof dec==='number')?dec:2; return (typeof v==='number'&&isFinite(v))?(v>0?'+':'')+v.toFixed(d)+'%':'—'; }
@@ -1369,49 +1376,48 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     if(a>=1e4) return s+(a/1e4).toFixed(2)+'万';
     return s+a.toFixed(0);
   }
+  if(ahCopy&&ahText){
+    ahCopy.addEventListener('click',async()=>{
+      const text=ahText.textContent||'';
+      let copied=false;
+      try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);copied=true;}}catch(e){}
+      if(!copied){
+        const field=document.createElement('textarea');field.value=text;field.style.position='fixed';field.style.opacity='0';
+        document.body.appendChild(field);field.select();
+        try{copied=document.execCommand('copy');}catch(e){}
+        field.remove();
+      }
+      if(copied){
+        ahCopy.textContent='已复制';if(typeof showToast==='function') showToast('已复制 A+H 字符表');
+        setTimeout(()=>{ahCopy.textContent='复制字符表';},1600);
+      }else if(typeof showToast==='function'){showToast('请手动选择字符表复制',3500);}
+    });
+  }
   function renderAh(rep){
-    if(!ahBox||!rep||!rep.ah_vp||!rep.ah_vp.pairs) return;
+    if(!ahBox||!rep||!rep.ah_vp||!Array.isArray(rep.ah_vp.pairs)) return;
+    const view=window.SinaAhView;
+    if(!view) return;
     const ah=rep.ah_vp;
+    const d=dispOf(rep);
+    const grans=(d.periods&&d.periods.length)?d.periods.map(p=>[p.key,p.label]):view.PERIODS;
+    const sides=(d.sides&&d.sides.length)?d.sides.map(x=>[x.key,x.label]):view.SIDES;
+    const dec=decOf(d,'ah_vp','pct',2);
     if(ahSummary){
       const engine=ah.ai&&ah.ai.engine==='rules+deepseek'?'DeepSeek + 规则':'规则版';
+      const coverage=typeof ah.complete_pairs==='number'&&typeof ah.expected_pairs==='number'
+        ?`；双边周数据 ${ah.complete_pairs}/${ah.expected_pairs} 对`:'';
       ahSummary.innerHTML=`A+H 量价 <mark class="num">${ah.n_pairs||ah.pairs.length}</mark> 对`
-        +`（周 / 月 / 季，拉取 ${esc(rep.pulled_at||'—')}，逐对一周 AI 解读：${engine}）：`
+        +`（周 / 月 / 季，拉取 ${esc(rep.pulled_at||'—')}${coverage}；逐对一周 AI 解读：${engine}）：`
         +`涨跌幅=周期末收盘环比；量变=日均成交量环比；缺数「—」不补零。`
         +(ah.ai&&ah.ai.summary?` ${esc(ah.ai.summary)}`:'');
     }
-    const d=dispOf(rep);
-    const grans=(d.periods&&d.periods.length)
-      ? d.periods.map(p=>[p.key,p.label])
-      : [['week','周'],['month','月'],['quarter','季']];
-    const sides=(d.sides&&d.sides.length)
-      ? d.sides.map(x=>[x.key,x.label])
-      : [['a','A'],['h','H']];
-    const dec=decOf(d,'ah_vp','pct',2);
-    let html='';
-    for(const pair of ah.pairs){
-      const name=esc(pair.name||'');
-      for(const [sk,sl] of sides){
-        const data=pair[sk];
-        if(!data){ html+=`<li class="radar-item"><b>${name}·${sl}</b> ${grans.map(([,gl])=>gl+' —').join(' · ')}</li>`; continue; }
-        const bits=grans.map(([g,gl])=>{
-          const m=data[g];
-          if(!m||typeof m.pct!=='number') return gl+' —';
-          let t=`${gl} ${pctText(m.pct,dec)}`;
-          if(typeof m.vol_pct==='number') t+=`（量${pctText(m.vol_pct,dec)}）`;
-          return t;
-        });
-        const source=data.source==='AlphaPilot'?' · AlphaPilot':'';
-        const asOf=data.as_of?` · 截至 ${esc(data.as_of)}`:'';
-        html+=`<li class="radar-item"><b>${name}·${sl}</b> ${bits.join(' · ')}${source}${asOf}</li>`;
-      }
-      const ai=pair.ai||{};
-      const enhanced=ai.llm||{};
-      const summary=enhanced.summary||ai.summary||'本周数据不足，暂不判断。';
-      const signal=ai.signal&&String(summary).indexOf(ai.signal)<0?`${esc(ai.signal)}；`:'';
-      const risk=enhanced.risk||ai.risk;
-      html+=`<li class="radar-item"><b>${name}·AI 周解读</b> ${signal}${esc(summary)}${risk?`；${esc(risk)}`:''}</li>`;
+    if(ahOverview) ahOverview.innerHTML=view.renderOverview(ah.pairs,{available:true,
+      expected:typeof ah.expected_pairs==='number'?ah.expected_pairs:(ah.n_pairs||ah.pairs.length)});
+    if(ahText){ahText.textContent=view.renderText(ah.pairs,{decimals:dec});ahText.dataset.state='ready';}
+    if(ah.pairs.length){
+      ahBox.innerHTML=view.renderTable(ah.pairs,{periods:grans,sides,decimals:dec,directory});
+      ahBox.dataset.state='ready';
     }
-    if(html) ahBox.innerHTML=html;
   }
   function renderMcp(mcp){
     if(!mcpBox||!mcp||!mcp.ok) return;

@@ -303,7 +303,16 @@ def _detect(gid: str, html: str, css: str, surface: str) -> tuple[int, list[str]
                 years[y] = years.get(y, 0) + 1
         hits = [y for y, n in years.items() if n >= 4]
     elif gid == "F23":
-        hits = _RE_DASH.findall(joined)
+        # 缺数占位不是正文破折号：表格单元格、（量—）与字符表中的 — / — 都是数据语义。
+        prose = []
+        for segment in segs:
+            if segment.strip() == "—":
+                continue
+            segment = segment.replace("（量—）", "（量）")
+            if "│" in segment and " / " in segment:
+                segment = segment.replace("—", "")
+            prose.append(segment)
+        hits = _RE_DASH.findall("".join(prose))
     else:
         hits = []
     samples: list[str] = []

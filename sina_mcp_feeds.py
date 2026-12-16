@@ -490,7 +490,8 @@ def _alpha_symbols(missing):
 def _fetch_ah_vp(session: str, token: str, force: bool = False, budget: int | None = None) -> dict:
     """全 30 对并发取数。成功侧缓存，失败侧可在短 TTL 后重试；Alpha 只补缺。"""
     pairs = _pairs()
-    entries = [{"name": str(p.get("name") or ""), "a": None, "h": None} for p in pairs]
+    entries = [{"name": str(p.get("name") or ""), "a": None, "h": None,
+                "codes": {"a": p.get("a", ""), "h": p.get("h", "")}} for p in pairs]
     by_index = {}
     side_errors = []
     for index, pair in enumerate(pairs):
