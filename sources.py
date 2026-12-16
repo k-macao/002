@@ -71,7 +71,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from datetime import datetime, timedelta, timezone
-import ah_analysis
+import sina_ah_view
 import big_v_analysis
 import deepseek_search
 import indie_radar
@@ -6573,20 +6573,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'{"".join(row_html)}</div>')
 
     def _render_sina_ah(level: int) -> str:
-        """「新浪财经 · A+H 量价」卡（替换原 hq「重要指标」12 项卡，2026-12-13）。
-
-        数据：sina_mcp_feeds.overview_report()["ah_vp"]——ah_pairs.PAIRS 全 30 对
-        × A/H 两侧 × 周/月/季（日K qfq 本地聚合）。档位：
-        0=周（含逐对 AI 解读），1=+月，2=+季；对子与两侧始终全展示。
-        涨跌幅=周期末收盘环比；量变=日均成交量环比（进行中周期公平口径）。
-        单侧/单周期缺失 → 该位「—」（不补零）；ah_vp 缺失 → 整卡省略。
-        """
+        """新浪 A+H 量价：字符表格与周字符图；周/逐对 AI 必保，月季按档位。"""
         if not isinstance(sina_mcp, dict) or not sina_mcp.get("ok"):
             return ""
         ah = sina_mcp.get("ah_vp")
         if not isinstance(ah, dict) or not ah.get("pairs"):
             return ""
-        # 周必保；月/季是附加深度。全量顺序由 adapter 统一定义。
         grans = [(k, lab) for k, lab in _sina_ad.ADAPTER.periods
                  if _sina_ad.ADAPTER.period_level[k] <= level]
         grans.sort(key=lambda kv: _sina_ad.ADAPTER.period_level[kv[0]])
@@ -6594,66 +6586,9 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 if isinstance(sina_mcp.get("display_config"), dict) else {})
         pct_dec = int((((disp.get("ah_vp") or {}).get("metrics") or {})
                        .get("pct") or {}).get("decimals") or 2)
-        period_text = "/".join(lab for _, lab in _sina_ad.ADAPTER.periods)
-        sub_bits = [f'{ah.get("n_pairs") or len(ah["pairs"])} 对 · {period_text}']
-        if sina_mcp.get("pulled_at"):
-            sub_bits.append(f'拉取 {sina_mcp["pulled_at"]}')
-        if ah.get("alpha_sides") and ah.get("sina_sides"):
-            sub_bits.append("来源 新浪财经MCP / AlphaPilot")
-        elif ah.get("alpha_sides"):
-            sub_bits.append("来源 AlphaPilot")
-        else:
-            sub_bits.append("来源 新浪财经MCP")
-        if isinstance(ah.get("complete_pairs"), int) and isinstance(ah.get("expected_pairs"), int):
-            sub_bits.append(f'双边 {ah["complete_pairs"]}/{ah["expected_pairs"]}')
-
-        def _bit(metric, glabel):
-            if not isinstance(metric, dict) or \
-                    not isinstance(metric.get("pct"), (int, float)):
-                return f"{glabel} —"
-            text = f'{glabel} {metric["pct"]:+.{pct_dec}f}%'
-            if isinstance(metric.get("vol_pct"), (int, float)):
-                text += f'（量{metric["vol_pct"]:+.{pct_dec}f}%）'
-            return text
-
-        lines = []
-        ai_group = ah.get("ai") if isinstance(ah.get("ai"), dict) else {}
-        if ai_group.get("summary"):
-            lines.append(f'<div class="ev"><b>AI 周量价</b> {_esc(ai_group["summary"])}</div>')
-        for pair in ah.get("pairs") or []:
-            if not isinstance(pair, dict):
-                continue
-            name = _esc(str(pair.get("name") or ""))
-            if not name:
-                continue
-            for side_key, side_label in _sina_ad.ADAPTER.sides:
-                data = pair.get(side_key)
-                if not isinstance(data, dict):
-                    data = {}
-                bits = [_bit(data.get(g), glabel) for g, glabel in grans]
-                source = str(data.get("source") or "")
-                source_bit = f' · {source}' if source == "AlphaPilot" else ""
-                as_of = str(data.get("as_of") or "")
-                as_of_bit = f' · 截至 {as_of}' if as_of else ""
-                lines.append(f'<div class="ev"><b>{name}·{side_label}</b> '
-                             f'{" · ".join(bits)}{_esc(source_bit)}{_esc(as_of_bit)}</div>')
-            ai = pair.get("ai") if isinstance(pair.get("ai"), dict) else ah_analysis.rule_pair(pair)
-            enhanced = ai.get("llm") if isinstance(ai.get("llm"), dict) else {}
-            summary = enhanced.get("summary") or ai.get("summary") or "本周数据不足，暂不判断。"
-            risk = enhanced.get("risk") or ai.get("risk") or ""
-            detail = f'；{_esc(risk)}' if level >= 1 and risk else ""
-            signal = str(ai.get("signal") or "")
-            if signal and signal not in str(summary):
-                summary = f"{signal}；{summary}"
-            lines.append(f'<div class="ev"><b>{name}·AI 周解读</b> '
-                         f'{_esc(summary)}{detail}</div>')
-        body = "".join(lines)
-        if not body:
-            return ""
-        return (f'<div class="card"><div class="hdr">'
-                f'<span class="tag">新浪财经 · A+H 量价</span>'
-                f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
-                f'{body}</div>')
+        return sina_ah_view.push_html(ah, level=level, periods=grans,
+                                      sides=_sina_ad.ADAPTER.sides, decimals=pct_dec,
+                                      pulled_at=sina_mcp.get("pulled_at") or "")
 
     def _render_sina_mcp(level: int) -> str:
         """「新浪财经 · 市场透视」卡（sina_mcp_feeds.overview_report，2026-12-13）。
@@ -7182,6 +7117,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         f'.sub{{color:{muted};font-size:10px;}}'
         f'.tbl{{width:100%;border-collapse:collapse;margin-top:4px;}}'
         f'.tbl-sub{{width:100%;border-collapse:collapse;margin-top:6px;border-top:1px solid {rule};}}'
+        f'.sina-ah-push-table{{margin-top:5px;}}.sina-ah-push-table th,.sina-ah-push-table td{{vertical-align:middle;border-bottom:1px solid #d8e3cc;}}.sina-ah-push-table thead th{{border-bottom:2px solid #6d9b28;}}.sina-ah-push-table small{{font-size:9px;}}'
         f'.tbl-idx{{width:100%;border-collapse:separate;border-spacing:0;margin-top:6px;background:#ffffff;border:1px solid {rule};border-radius:6px;}}'
         f'.td-n{{width:22px;vertical-align:top;padding:4px 4px 4px 0;color:#9a9a9a;font-size:11px;}}'
         f'.td-t{{vertical-align:top;padding:4px 0;color:{ink};font-size:12px;line-height:1.5;word-break:break-all;}}'

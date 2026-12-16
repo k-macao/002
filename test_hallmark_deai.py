@@ -98,6 +98,11 @@ class AuditTest(unittest.TestCase):
         self.assertNotIn("7a", {f["gate"] for f in rep["findings"]})
         self.assertIn("7a", rep["waived_gates"])
 
+    def test_missing_data_dash_is_not_prose(self):
+        data = '<table><tr><td>—</td><td>（量—）</td></tr></table><pre>标的│— / —</pre>'
+        self.assertEqual(hd._detect('F23', data, '', 'page')[0], 0)
+        self.assertEqual(hd._detect('F23', data + '<p>正文—仍然计入</p>', '', 'page')[0], 1)
+
     def test_report_has_no_secret_or_external_call(self):
         rep = hd.audit(CLEAN_HTML)
         blob = str(rep)

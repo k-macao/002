@@ -2,7 +2,7 @@
 
 2026-12-13 新增，同日改版：原 hq.sinajs「重要指标」12 项卡（`sina_feeds.py`）**已替换为
 「新浪财经 · A+H 量价」卡**（新浪 MCP 日K聚合，见下节）。页面 `#sinaSection`（`#sinaAhCard`
-+ `#sinaMcpCard` 两卡）+ 推送两张卡 + `GET /api/sina`（新浪 MCP 总报告）；开关 `SINA=1|0`
++ `#sinaMcpCard` 两卡）+ 推送两类卡（A+H 按 5 对分页，附字符汇总；市场透视独立）+ `GET /api/sina`（新浪 MCP 总报告）；开关 `SINA=1|0`
 （默认开）。契约全部来自当日 **Actions 真实出网探针**（`sina_probe.py` + `sina_mcp_probe.py`
 三轮，结果落 `probe/sina`、`probe/sina-mcp` 分支），未经实测的一律不写、不算。
 
@@ -64,7 +64,7 @@
 
 - 测试：`test_sina_mcp_feeds.py`（七组解析 / **日K与周月季聚合** / 会话头 / 实测参数 /
   组级降级 / 缓存 / env 覆盖 / CLI）、`test_sources.py::SinaAhCardTest`（周期档位、缺失
-  「—」、省略、位置）、`test_sources.py::SinaMcpCardTest`（市场透视七组）、
+  「—」、省略、位置）、`test_sina_ah_view.py` / `test_sina_ah_view.js`（字符图、字符表、分页与静态骨架）、`test_sources.py::SinaMcpCardTest`（市场透视七组）、
   `test_server.py::SinaEndpointTest`（端点形状）、`test_push_gate.py`（SINA 隔离 ×2 +
   流程用例关闭态不渲染 / 开启态带两张新浪卡）。
 - 探针：`sina_probe.py` + `.github/workflows/sina-probe.yml`
@@ -73,7 +73,7 @@
 ## A+H 量价（替换原「重要指标」卡，2026-12-13）
 
 「新浪财经 · A+H 量价」卡：**周 / 月 / 季** 三周期量价分析，对子宇宙 = `ah_pairs.PAIRS`
-全 30 对（以 `ah_pairs.PAIRS` 为唯一目录），A/H 两侧各一行，逐对输出一周量价 AI 解读。新浪 MCP 为主源；已授权 AlphaPilot 可补缺，来源分别标注。
+全 30 对（以 `ah_pairs.PAIRS` 为唯一目录），A/H 两侧各一行，逐对输出一周量价 AI 解读。页面与推送都用字符表格：深色表头、交替对子底色、A/H 分色边线、独立 AI 行；每侧周涨跌与日均量变另配零轴字符图；页面另有可复制的纯字符表，推送附同格式字符表。新浪 MCP 为主源；已授权 AlphaPilot 可补缺，来源分别标注。
 
 ### 取数契约（三轮探针实测）
 
@@ -95,7 +95,9 @@
 
 ### 档位收敛（推送）
 
-`level 0` = **周 + 逐对 AI**；`level 1` = +**月**；`level 2` = +**季**（对子与 A/H 两侧始终全展示）。页面全量三周期。对数固定 `AH_TOP_N = 30`；`SINA_AH_WORKERS` 可调并发（默认 6、上限 12），不改变对数。
+`level 0` = **周 + 逐对 AI**；`level 1` = +**月**；`level 2` = +**季**（对子与 A/H 两侧始终全展示）。页面全量三周期；小屏按标的分行显示，不隐藏月/季。对数固定 `AH_TOP_N = 30`；`SINA_AH_WORKERS` 可调并发（默认 6、上限 12），不改变对数。
+
+字符图以 `│` 为零轴、`▰` 表示有数据：右侧为上涨/放量，左侧为下跌/缩量；每格 1%，满格 5%，非零不足一格仍显示一格，持平用 `┼`，缺数只显示 `—`。图形与数字使用同一份周指标，不编造历史走势；A/H 成交量不相加。PushPlus 每 5 对一张续表；超出单页时按完整对子拆分，重复表头，不拦腰截断表格。
 
 ### 一周 AI 解读
 

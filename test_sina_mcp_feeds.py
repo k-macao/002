@@ -247,6 +247,8 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(len({p[side]["symbol"] for p in ah["pairs"] for side in ("a", "h")}), 60)
         self.assertEqual(ah["ai"]["ranked"], 30)
         for pair in ah["pairs"]:
+            catalog = next(p for p in ah_pairs.PAIRS if p["name"] == pair["name"])
+            self.assertEqual(pair["codes"], {"a": catalog["a"], "h": catalog["h"]})
             self.assertIn("summary", pair["ai"])
             self.assertIn("risk", pair["ai"])
             for side in ("a", "h"):

@@ -251,7 +251,7 @@ def analyze_group(group: dict, llm: bool = True) -> dict:
                     for p in ranked)
     mixed = sum(p["ai"].get("direction") == "mixed" for p in ranked)
     top = [p["name"] for p in ranked[:5] if p.get("name")]
-    summary = f"有周涨跌数据 {len(ranked)} 对；A/H 同涨 {both_up} 对、同跌 {both_down} 对、方向分歧 {mixed} 对。"
+    summary = f"至少一侧有周涨跌数据 {len(ranked)} 对；A/H 同涨 {both_up} 对、同跌 {both_down} 对、方向分歧 {mixed} 对。"
     if top:
         summary += "量价异动优先观察：" + "、".join(top) + "。"
     group["ai"] = {"engine": "rules+deepseek" if generated else "rules",
