@@ -429,8 +429,8 @@ class PaginationTest(unittest.TestCase):
             content = self.sent[-1]["content"]
             self.assertIn('<span class="tag">新浪财经 · A+H 量价</span>', content)
             self.assertIn("工商银行·A", content)
-            self.assertIn("周 +1.20%（量-5.30%）", content)
-            self.assertIn("季 -0.40%（量-8.10%）", content)
+            self.assertIn("周 +1.20% / -5.30%", content)
+            self.assertIn("季 -0.40% / -8.10%", content)
             self.assertIn('<span class="tag">新浪财经 · 市场透视</span>', content)
             self.assertIn("上涨2959 · 平盘186 · 下跌2511", content)
             self.assertNotIn("重要指标", content)

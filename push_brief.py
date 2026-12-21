@@ -184,10 +184,12 @@ def _split_sina_ah_card(block: str, available: int) -> list[str]:
     prefix = block[:open_end + 1]
     head = block[open_end + 1:open_end + 1 + pairs[0].start()]
     suffix = block[close:]
-    continuation = re.sub(r'<div class="ev" data-sina-ah-(?:summary|overview)="true">.*?</div>',
+    continuation = re.sub(r'<div class="ev" data-sina-ah-(?:summary|overview|legend)="true">.*?</div>',
                           '', prefix, flags=re.S)
     continuation = continuation.replace('<span class="tag">新浪财经 · A+H 量价</span>',
-                                        '<span class="tag">A+H 量价续表</span>')
+                                        '<span class="tag">续表</span>')
+    continuation = re.sub(r'<span class="sub" data-sina-ah-meta="true"[^>]*>.*?</span>',
+                          '', continuation, flags=re.S)
     chunks, current = [], []
     for match in pairs:
         pair = match.group(0)

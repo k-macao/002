@@ -46,7 +46,7 @@ class TableParser(HTMLParser):
                 self.row_colors.append(attrs['bgcolor'])
         if tag == 'tr' and attrs.get('data-ai'):
             self.ai += 1
-        if tag == 'td' and 'data-period' in attrs:
+        if 'data-period' in attrs:
             self.periods.append(attrs['data-period'])
         if attrs.get('data-sina-ah-overview'):
             self.overviews += 1
@@ -94,10 +94,11 @@ class CharacterChartTest(unittest.TestCase):
         rows = [pair('工商银行', 1.2, -0.8), pair('中国银行', None, None)]
         rows[1]['a']['week']['vol_pct'] = rows[1]['h']['week']['vol_pct'] = None
         text = view.text_table(rows)
-        self.assertIn('│A 周价 / 量', text)
+        self.assertIn('│A 价/量', text)
         self.assertIn('工商银行', text)
         self.assertIn('+1.20% / -5.30%', text)
-        self.assertIn('— / —', text)
+        self.assertNotIn('— / —', text)
+        self.assertIn('│—', text)
         self.assertIn('分歧', text)
         self.assertIn('缺数', text)
         self.assertIn('待行情', view.text_table(rows, static=True))
@@ -107,6 +108,27 @@ class CharacterChartTest(unittest.TestCase):
         aligned = [line.split('│') for line in view.text_table(rows).splitlines() if '│' in line]
         for field in range(3):
             self.assertEqual(len({view._width(line[field]) for line in aligned}), 1)
+
+    def test_compact_character_table_keeps_units_in_header(self):
+        text = view.text_table([pair()], compact=True)
+        self.assertIn('A 价/量%', text)
+        self.assertIn('+1.20/-5.30', text)
+        self.assertNotIn('+1.20%', text)
+        aligned = [line.split('│') for line in text.splitlines() if '│' in line]
+        for field in range(3):
+            self.assertEqual(len({view._width(line[field]) for line in aligned}), 1)
+
+    def test_pair_ai_omits_redundant_context_and_boilerplate(self):
+        row = pair('工商银行', 1, 2)
+        row['ai'] = ah_analysis.rule_pair(row)
+        result = view.pair_ai(row)
+        self.assertTrue(result['summary'].startswith('同涨'))
+        self.assertNotIn('A/H', result['summary'])
+        self.assertEqual(result['risk'], '')
+        row['h'] = None
+        row['ai'] = ah_analysis.rule_pair(row)
+        self.assertIn('A侧', view.pair_ai(row)['summary'])
+        self.assertNotIn('H侧缺数', view.pair_ai(row)['summary'])
 
     def test_overview_counts_missing_not_zero(self):
         pairs = [pair('同涨', 1, 2), pair('同跌', -1, -2), pair('分歧', 1, -2),
@@ -135,9 +157,11 @@ class PushTableTest(unittest.TestCase):
         self.assertEqual(parsed.row_colors, ['#f1f6e9', '#f1f6e9', '#ffffff', '#ffffff'])
         self.assertIn('&lt;测试&gt;·A', out)
         self.assertNotIn('<测试>', out)
-        self.assertIn('周 +1.20%（量-5.30%）', out)
-        self.assertIn('月 +3.10%（量—）', out)
-        self.assertIn('周 —', out)
+        self.assertIn('周 +1.20% / -5.30%', out)
+        self.assertIn('月 +3.10%', out)
+        self.assertNotIn('量—', out)
+        self.assertIn('暂无行情', out)
+        self.assertNotIn('周 —', out)
         self.assertIn('·····│▰▰···', out)
         self.assertIn('▰▰▰▰▰│·····', out)
         self.assertIn('AlphaPilot', out)
@@ -146,17 +170,59 @@ class PushTableTest(unittest.TestCase):
         self.assertIn('data-chart="week"', out)
         self.assertIn('data-sina-ah-text="true"', out)
         self.assertIn('A+H 量价字符表', out)
+        self.assertEqual(out.count('<b>&lt;测试&gt;·A</b>'), 1)
+        self.assertNotIn('<b>&lt;测试&gt;·H</b>', out)
+        self.assertIn('aria-label="&lt;测试&gt;·H"', out)
+        self.assertEqual(out.count('<b aria-label="AI 周解读">AI</b>'), 2)
 
     def test_levels_keep_week_and_ai(self):
         data = {'pairs': [pair()]}
-        data['pairs'][0]['a'].update(month={'pct': 3.1, 'vol_pct': 2},
-                                     quarter={'pct': -0.4, 'vol_pct': -8.1})
+        for side in ('a', 'h'):
+            data['pairs'][0][side].update(month={'pct': 3.1, 'vol_pct': 2},
+                                          quarter={'pct': -0.4, 'vol_pct': -8.1})
         for level, expected in ((0, ['week']), (1, ['week', 'month']),
                                 (2, ['week', 'month', 'quarter'])):
             parsed = parse(view.push_html(data, level=level, periods=view.PERIODS[:level + 1]))
             self.assertEqual(parsed.periods, expected * 2)
             self.assertEqual(parsed.ai, 1)
             self.assertEqual(parsed.sides, ['a', 'h'])
+
+    def test_empty_periods_and_empty_pairs_do_not_repeat_placeholders(self):
+        rows = [pair('工商银行'), pair('中国银行', None, None)]
+        rows[0]['h'] = None
+        rows[1]['a']['week']['vol_pct'] = rows[1]['h']['week']['vol_pct'] = None
+        out = view.push_html({'pairs': rows})
+        self.assertNotIn('月 —', out)
+        self.assertNotIn('季 —', out)
+        self.assertNotIn('data-period="month"', out)
+        self.assertEqual(out.count('暂无行情'), 2)
+        self.assertEqual(out.count('A/H 暂无行情'), 1)
+        self.assertEqual(parse(out).ai, 1)
+        empty = view.push_html({'pairs': [rows[1]], 'n_pairs': 1})
+        self.assertEqual(empty.count('data-sina-ah-part'), 1)
+        self.assertEqual(empty.count('暂无行情'), 1)
+        self.assertNotIn('<table', empty)
+        self.assertNotIn('data-ai=', empty)
+        self.assertNotIn('data-sina-ah-text', empty)
+
+    def test_source_and_date_are_global_unless_an_exception(self):
+        rows = [pair('工商银行'), pair('中国银行')]
+        meta = view.metadata(rows)
+        self.assertEqual(view.meta_text(meta, 'source'), 'A 新浪财经MCP / H AlphaPilot')
+        self.assertEqual(view.meta_text(meta, 'date'), '2026-12-11')
+        self.assertFalse(meta['source_exceptions'])
+        self.assertFalse(meta['date_exceptions'])
+        rows[1]['a'].update(source='AlphaPilot', as_of='2026-12-10')
+        meta = view.metadata(rows)
+        self.assertEqual(view.meta_text(meta, 'source'), 'A 新浪财经MCP / H AlphaPilot')
+        self.assertEqual(view.meta_text(meta, 'date'), '2026-12-11')
+        self.assertTrue(meta['source_exceptions'])
+        self.assertTrue(meta['date_exceptions'])
+        self.assertEqual(view.row_meta(meta, rows[1]['a'], 'a'),
+                         {'source': 'AlphaPilot', 'date': '2026-12-10'})
+        out = view.push_html({'pairs': rows})
+        self.assertEqual(out.count('data-sina-ah-meta'), 1)
+        self.assertEqual(out.count('2026-12-10'), 1)
 
     def test_pagination_keeps_all_pairs_and_tables_intact(self):
         pairs = [pair(item['name'], 1 if index % 2 else -1, -1 if index % 2 else 1)
@@ -182,6 +248,11 @@ class PushTableTest(unittest.TestCase):
         self.assertEqual(sum(parse(page).summaries for page in pages), 1)
         self.assertEqual(sum(parse(page).overviews for page in pages), 1)
         self.assertEqual(sum(parse(page).texts for page in pages), 1)
+        self.assertEqual(sum(page.count('data-sina-ah-meta') for page in pages), 1)
+        self.assertEqual(sum(page.count('data-sina-ah-legend') for page in pages), 1)
+        self.assertEqual(sum(page.count('拉取 ') for page in pages), 0)
+        self.assertEqual(sum(page.count('来源 ') for page in pages), 1)
+        self.assertEqual(sum(page.count('截至 ') for page in pages), 1)
 
 
 class PageSkeletonTest(unittest.TestCase):
@@ -190,11 +261,14 @@ class PageSkeletonTest(unittest.TestCase):
         parsed = parse(markup)
         self.assertEqual(parsed.pairs, [item['name'] for item in ah_pairs.PAIRS])
         self.assertEqual(parsed.sides, ['a', 'h'] * 30)
-        self.assertEqual(parsed.ai, 30)
-        self.assertEqual(parsed.periods, ['week', 'month', 'quarter'] * 60)
+        self.assertEqual(parsed.ai, 0)
+        self.assertEqual(parsed.periods, [])
         self.assertIn('data-state="pending"', markup)
         self.assertIn('sina_ah_view.js', markup)
-        self.assertIn('周量价待行情接口', markup)
+        self.assertNotIn('周量价待行情接口', markup)
+        self.assertIn('等待行情后生成逐对 AI', markup)
+        self.assertIn('id="sinaAhLegend" hidden', markup)
+        self.assertIn('class="sina-ah-text-wrap" hidden', markup)
         self.assertIn('id="sinaAhText"', markup)
         self.assertIn('id="sinaAhCopy"', markup)
         self.assertIn('待行情', markup)
