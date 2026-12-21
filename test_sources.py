@@ -3431,20 +3431,22 @@ class SinaAhCardTest(unittest.TestCase):
         self.assertIn("新浪财经 · A+H 量价", out)
         self.assertIn('<table class="sina-ah-push-table"', out)
         self.assertIn("<b>工商银行·A</b>", out)
-        self.assertIn("周 +1.20%（量-5.30%）", out)
-        self.assertIn("月 +3.10%（量+2.00%）", out)
-        self.assertIn("季 -0.40%（量-8.10%）", out)
-        self.assertIn("<b>工商银行·H</b>", out)
-        self.assertIn("周 +0.80%（量-2.10%）", out)
-        self.assertIn("月 +2.40%（量+1.00%）", out)
-        self.assertIn("季 +1.10%（量-3.50%）", out)
+        self.assertIn("周 +1.20% / -5.30%", out)
+        self.assertIn("月 +3.10% / +2.00%", out)
+        self.assertIn("季 -0.40% / -8.10%", out)
+        self.assertIn('aria-label="工商银行·H"', out)
+        self.assertNotIn("<b>工商银行·H</b>", out)
+        self.assertIn("周 +0.80% / -2.10%", out)
+        self.assertIn("月 +2.40% / +1.00%", out)
+        self.assertIn("季 +1.10% / -3.50%", out)
         self.assertIn("<b>中国银行·A</b>", out)
-        # 单周期缺失 → —（不补零）；H 侧仍保留月季。
+        # 单周期缺失 → 明确缺数（不补零）；H 侧仍保留月季。
         h = out.split('<tbody data-pair="中国银行">', 1)[1].split('</tbody>', 1)[0]
-        self.assertIn("<b>中国银行·H</b>", h)
-        self.assertIn("周 —", h)
-        self.assertIn("月 +0.90%（量+0.40%）", h)
-        self.assertIn("季 +1.50%（量-2.00%）", h)
+        self.assertIn('aria-label="中国银行·H"', h)
+        self.assertNotIn("<b>中国银行·H</b>", h)
+        self.assertIn("周缺数", h)
+        self.assertIn("月 +0.90% / +0.40%", h)
+        self.assertIn("季 +1.50% / -2.00%", h)
         self.assertIn("2 对", out)
         self.assertIn("拉取 10:10", out)
 
@@ -3455,7 +3457,7 @@ class SinaAhCardTest(unittest.TestCase):
         seg = lvl0[lvl0.index("新浪财经 · A+H 量价"):]
         first_pair = seg.split('<tbody data-pair="工商银行">', 1)[1].split('</tbody>', 1)[0]
         self.assertIn("周 +1.20%", first_pair)
-        self.assertIn("工商银行·AI 周解读", first_pair)
+        self.assertIn("AI 周解读", first_pair)
         self.assertNotIn("月 +3.10%", seg)
         self.assertNotIn("季 -0.40%", seg)
         # L2：cap 足够 → 周/月/季全出。

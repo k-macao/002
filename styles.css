@@ -1527,7 +1527,7 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
 .sina-ah-overview-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; font-size: 11px; }
 .sina-ah-overview-title b { font-size: 12px; }
 .sina-ah-overview-title > span { color: var(--ah-muted); }
-.sina-ah-overview-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-top: 7px; }
+.sina-ah-overview-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(42px, 1fr)); gap: 4px; margin-top: 7px; }
 .sina-ah-stat { min-width: 0; padding: 3px 4px; border-radius: 4px; background: var(--paper); text-align: center; }
 .sina-ah-stat i { display: block; color: var(--ah-muted); font-size: 9px; font-style: normal; white-space: nowrap; }
 .sina-ah-stat b { display: block; font: 800 15px/1.15 var(--mono); }
@@ -1551,13 +1551,12 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
 .sina-ah-legend .sina-ah-down { color: var(--ah-down); }
 .sina-ah-table-wrap { overflow-x: auto; border: 1px solid var(--ah-line); border-radius: 9px; scrollbar-color: #9ab77c #edf3e6; }
 .sina-ah-table-wrap:focus-visible { outline: 2px solid var(--ah-up); outline-offset: 3px; }
-.sina-ah-table { width: 100%; min-width: 640px; border-collapse: separate; border-spacing: 0; table-layout: fixed; color: var(--ah-ink); font-size: 11px; line-height: 1.4; }
+.sina-ah-table { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 0; table-layout: fixed; color: var(--ah-ink); font-size: 11px; line-height: 1.4; }
 .sina-ah-table th, .sina-ah-table td { padding: 5px 6px; text-align: left; vertical-align: middle; border-bottom: 1px solid #e0e8d9; }
 .sina-ah-table thead th { position: sticky; top: 0; z-index: 1; background: var(--ah-ink); color: var(--on-dark); font-size: 10px; white-space: nowrap; }
-.sina-ah-table thead th:first-child { width: 18%; }
-.sina-ah-table thead th:nth-child(2), .sina-ah-table thead th:nth-child(3), .sina-ah-table thead th:nth-child(4) { width: 13%; }
-.sina-ah-table thead th:nth-child(5) { width: 22%; }
-.sina-ah-table thead th:nth-child(6) { width: 21%; }
+.sina-ah-table thead th:first-child { width: 22%; }
+.sina-ah-table thead th:nth-child(2), .sina-ah-table thead th:nth-child(3), .sina-ah-table thead th:nth-child(4) { width: 17%; }
+.sina-ah-table thead th:nth-child(5) { width: 27%; }
 .sina-ah-odd .sina-ah-side { background: var(--ah-odd); }
 .sina-ah-even .sina-ah-side { background: var(--ah-even); }
 .sina-ah-side[data-side="a"] .sina-ah-name { border-left: 3px solid #6d9b28; }
@@ -1579,8 +1578,7 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
 .sina-ah-chart-line[data-tone="down"] .sina-ah-chart-glyph { color: var(--ah-down); background: #f6e4e5; }
 .sina-ah-chart-line[data-tone="flat"] .sina-ah-chart-glyph { color: var(--ah-ink); background: #e8ede3; }
 .sina-ah-chart-line[data-tone="missing"] .sina-ah-chart-glyph { color: var(--ah-muted); background: #edf0eb; }
-.sina-ah-source { color: var(--ah-muted); white-space: nowrap; }
-.sina-ah-source small { display: block; margin-top: 1px; font: 9px/1.2 var(--mono); }
+.sina-ah-empty { color: var(--ah-muted); font-size: 10px; }
 .sina-ah-ai td { padding: 4px 6px; color: var(--ah-ink); line-height: 1.4; }
 .sina-ah-odd .sina-ah-ai { background: var(--ah-ai-odd); }
 .sina-ah-even .sina-ah-ai { background: var(--ah-ai-even); }
@@ -1592,24 +1590,27 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
   .sina-ah-table, .sina-ah-table tbody { display: block; }
   .sina-ah-table thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   .sina-ah-table tbody + tbody { border-top: 1px solid #b9cba8; }
-  .sina-ah-side { display: grid; grid-template-columns: minmax(78px, .9fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "name week chart" "source month quarter"; }
+  .sina-ah-side { display: grid; grid-template-columns: minmax(78px, .9fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "name week chart" "name month quarter"; }
+  .sina-ah-side[data-empty="true"], .sina-ah-side[data-empty-pair="true"] { grid-template-areas: "name empty empty"; }
+  .sina-ah-side[data-empty="true"] .sina-ah-empty, .sina-ah-side[data-empty-pair="true"] .sina-ah-empty { grid-area: empty; align-self: center; }
   .sina-ah-side th, .sina-ah-side td { display: block; min-width: 0; padding: 4px 5px; border: 0; }
   .sina-ah-side + .sina-ah-side { border-top: 1px dashed #d3dfc7; }
   .sina-ah-name { grid-area: name; }
   .sina-ah-metric[data-period="week"] { grid-area: week; }
   .sina-ah-metric[data-period="month"] { grid-area: month; }
   .sina-ah-metric[data-period="quarter"] { grid-area: quarter; }
+  .sina-ah-metric[aria-hidden="true"] { display: none; }
   .sina-ah-period-label { display: inline; color: var(--ah-muted); font-size: 9px; }
   .sina-ah-chart { grid-area: chart; }
-  .sina-ah-source { grid-area: source; font-size: 9px; }
   .sina-ah-chart-glyph { font-size: 10px; }
-  .sina-ah-text-wrap .sina-ah-text { padding-inline: 6px; font-size: 10px; }
+  .sina-ah-text-wrap .sina-ah-text { padding-inline: 4px; font-size: clamp(8px, 2.2vw, 10px); }
   .sina-ah-ai, .sina-ah-ai td { display: block; }
   .sina-ah-ai td { padding: 5px 6px; }
-  .sina-ah-ai b { display: block; }
+  .sina-ah-ai b { display: inline; margin-right: 3px; }
 }
 
 .sina-ah-text-wrap { margin: 9px 0; border: 1px solid #172019; border-radius: 8px; background: #172019; color: var(--on-dark); }
+.sina-ah-text-wrap[hidden], .sina-ah-legend[hidden] { display: none; }
 .sina-ah-text-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid #40533a; }
 .sina-ah-text-head b { font-size: 11px; }
 .sina-ah-copy { padding: 2px 6px; border: 1px solid #a7cf70; border-radius: 4px; background: transparent; color: #e8f6ce; font-size: 10px; cursor: pointer; }

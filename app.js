@@ -1350,7 +1350,9 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   const ahBox=document.getElementById('sinaAhList');
   const ahOverview=document.getElementById('sinaAhOverview');
   const ahText=document.getElementById('sinaAhText');
+  const ahTextWrap=ahText&&ahText.parentElement;
   const ahCopy=document.getElementById('sinaAhCopy');
+  const ahLegend=document.getElementById('sinaAhLegend');
   const mcpBox=document.getElementById('sinaMcpList');
   const ahSummary=document.getElementById('sinaAhSummary');
   const mcpSummary=document.getElementById('sinaMcpSummary');
@@ -1402,18 +1404,22 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     const grans=(d.periods&&d.periods.length)?d.periods.map(p=>[p.key,p.label]):view.PERIODS;
     const sides=(d.sides&&d.sides.length)?d.sides.map(x=>[x.key,x.label]):view.SIDES;
     const dec=decOf(d,'ah_vp','pct',2);
+    const hasWeek=ah.pairs.some(pair=>sides.some(([side])=>{const m=view.metric(view.sideData(pair,side),'week');return view.number(m.pct)!==null||view.number(m.vol_pct)!==null;}));
     if(ahSummary){
       const engine=ah.ai&&ah.ai.engine==='rules+deepseek'?'DeepSeek + 规则':'规则版';
-      const coverage=typeof ah.complete_pairs==='number'&&typeof ah.expected_pairs==='number'
-        ?`；双边周数据 ${ah.complete_pairs}/${ah.expected_pairs} 对`:'';
-      ahSummary.innerHTML=`A+H 量价 <mark class="num">${ah.n_pairs||ah.pairs.length}</mark> 对`
-        +`（周 / 月 / 季，拉取 ${esc(rep.pulled_at||'—')}${coverage}；逐对一周 AI 解读：${engine}）：`
-        +`涨跌幅=周期末收盘环比；量变=日均成交量环比；缺数「—」不补零。`
-        +(ah.ai&&ah.ai.summary?` ${esc(ah.ai.summary)}`:'');
+      const total=ah.n_pairs||ah.pairs.length;
+      const bits=[`A+H 量价 <mark class="num">${total}</mark> 对`];
+      if(typeof ah.complete_pairs==='number'&&typeof ah.expected_pairs==='number') bits.push(`双边 ${ah.complete_pairs}/${ah.expected_pairs}`);
+      if(rep.pulled_at) bits.push(`拉取 ${esc(rep.pulled_at)}`);
+      if(hasWeek) bits.push(`AI：${engine}`);
+      const summary=view.groupSummary(ah.ai);if(summary) bits.push(esc(summary));
+      ahSummary.innerHTML=bits.join('；');
     }
-    if(ahOverview) ahOverview.innerHTML=view.renderOverview(ah.pairs,{available:true,
+    if(ahLegend) ahLegend.hidden=!hasWeek;
+    if(ahTextWrap) ahTextWrap.hidden=!hasWeek;
+    if(ahOverview) ahOverview.innerHTML=view.renderOverview(ah.pairs,{available:hasWeek,
       expected:typeof ah.expected_pairs==='number'?ah.expected_pairs:(ah.n_pairs||ah.pairs.length)});
-    if(ahText){ahText.textContent=view.renderText(ah.pairs,{decimals:dec});ahText.dataset.state='ready';}
+    if(ahText){if(hasWeek) ahText.textContent=view.renderText(ah.pairs,{decimals:dec,compact:window.innerWidth<=340});ahText.dataset.state=hasWeek?'ready':'pending';}
     if(ah.pairs.length){
       ahBox.innerHTML=view.renderTable(ah.pairs,{periods:grans,sides,decimals:dec,directory});
       ahBox.dataset.state='ready';
@@ -1483,11 +1489,11 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       if(!data) return;
       if(alphaEl&&data.alphapilot){
         const a=data.alphapilot;
-        alphaEl.textContent=a.ok?`AlphaPilot：已取数（${a.tool||'MCP'}）`:a.configured?`AlphaPilot：已配置 OAuth，${a.error||'尚未验证行情'}`:a.enabled===false?'AlphaPilot：已关闭':'AlphaPilot：尚未授权；官方 OAuth 授权后可补缺。';
+        alphaEl.textContent=a.ok?`AlphaPilot：已取数（${a.tool||'MCP'}）`:a.configured?`AlphaPilot：已配置，${a.error||'未验证行情'}`:a.enabled===false?'AlphaPilot：已关闭':'AlphaPilot：未授权';
       }
       if(!data.ok){ if(pillEl) pillEl.textContent=`A+H 目标 ${data.ah_target||30} 对 · ${data.error||'数据暂不可用'}`; return; }
       if(pillEl){
-        pillEl.textContent=`A+H 量价 + 市场透视 ${data.n||0} 组 · 拉取 ${data.pulled_at||'—'}`;
+        pillEl.textContent='A+H 量价 + 市场透视';
       }
       renderAh(data);
       renderMcp(data);

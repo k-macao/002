@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import unicodedata
 from html import escape
 
@@ -19,6 +20,11 @@ STRIPES = ("#f1f6e9", "#ffffff")
 AI_STRIPES = ("#e5efda", "#edf3e6")
 CHART_WIDTH = 5
 PUSH_BATCH = 5
+RISK_BOILERPLATE = {
+    "等待双边日K；缺数不视作零。", "两市场方向不一致，单边信号不能代表整对。",
+    "量能缺失时不能确认资金配合。", "若后续缩量或回落，需重新评估。",
+    "若后续继续放量下跌，需留意承压延续。", "仅描述周量价，不代表下一周方向。",
+}
 _CATALOG = {pair["name"]: pair for pair in ah_pairs.PAIRS}
 
 
@@ -65,6 +71,16 @@ def metric(data, period: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def side_data(pair: dict, side: str) -> dict:
+    value = pair.get(side) if isinstance(pair, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def side_available(data: dict, periods=PERIODS) -> bool:
+    return any(number(metric(data, key).get(field)) is not None
+               for key, _ in periods for field in ("pct", "vol_pct"))
+
+
 def overview(pairs) -> dict:
     out = {key: 0 for key, _, _ in STATUSES}
     out.update(total=0, complete=0)
@@ -91,17 +107,61 @@ def overview(pairs) -> dict:
     return out
 
 
+def _clean_missing(summary: str) -> str:
+    summary = re.sub(r'^仅[AH]侧有数据[；;：: ]*', '', summary)
+    summary = re.sub(r'[；;，,]?[AH]侧缺数(?:，无法验证共振)?[。.]?', '', summary)
+    summary = re.sub(r'[；;，,]?无法验证共振[。.]?', '', summary)
+    return summary.strip('；;，,。. ')
+
+
 def pair_ai(pair: dict) -> dict:
-    ai = ah_analysis.rule_pair(pair)
+    rule = ah_analysis.rule_pair(pair)
+    ai = dict(rule)
     if isinstance(pair.get("ai"), dict):
         ai.update({key: value for key, value in pair["ai"].items()
                    if value is not None and value != ''})
     enhanced = ai.get("llm") if isinstance(ai.get("llm"), dict) else {}
-    summary = str(enhanced.get("summary") or ai.get("summary") or "本周数据不足，暂不判断。")
+    summary = str(enhanced.get("summary") or ai.get("summary") or "A/H 周数据不足")
     signal = str(ai.get("signal") or "")
-    if signal and signal not in summary:
-        summary = f"{signal}；{summary}"
-    return {"summary": summary, "risk": str(enhanced.get("risk") or ai.get("risk") or "")}
+    a = number(metric(side_data(pair, "a"), "week").get("pct"))
+    h = number(metric(side_data(pair, "h"), "week").get("pct"))
+    if a is None and h is None:
+        volume = any(number(metric(side_data(pair, side), "week").get("vol_pct")) is not None
+                     for side in ("a", "h"))
+        summary = "A/H 周价缺数" if volume else "A/H 周数据不足"
+    elif a is None or h is None:
+        present = "A" if a is not None else "H"
+        if not enhanced.get("summary") and summary == rule.get("summary"):
+            summary = f'{present}侧{rule["sides"][present.lower()]}'
+        else:
+            summary = _clean_missing(summary)
+        if not summary:
+            summary = f'{present}侧{rule["sides"][present.lower()]}'
+    else:
+        summary = re.sub(r'^A/H\s*', '', summary)
+        signal = re.sub(r'^A/H\s*', '', signal)
+        if signal and signal not in summary:
+            summary = f"{signal}；{summary}"
+    risk = str(enhanced.get("risk") or "").strip()
+    if risk in RISK_BOILERPLATE or risk == summary:
+        risk = ""
+    return {"summary": summary, "risk": risk}
+
+
+def group_summary(ai) -> str:
+    if not isinstance(ai, dict):
+        return ""
+    top = ai.get("top") if isinstance(ai.get("top"), list) else []
+    names = [str(name) for name in top if name]
+    if names:
+        return "异动：" + "、".join(names)
+    summary = str(ai.get("summary") or "")
+    match = re.search(r'量价异动优先观察：([^。]+)', summary)
+    if match:
+        return "异动：" + match.group(1)
+    if summary and not any(word in summary for word in ("至少一侧", "同涨", "同跌", "方向分歧")):
+        return summary
+    return ""
 
 
 def _width(value: str) -> int:
@@ -115,6 +175,12 @@ def _pad(value: str, width: int) -> str:
 def _signal(pair: dict, static: bool) -> str:
     if static:
         return "待行情"
+    a = number(metric(side_data(pair, "a"), "week").get("pct"))
+    h = number(metric(side_data(pair, "h"), "week").get("pct"))
+    if a is not None and h is None:
+        return "仅A"
+    if h is not None and a is None:
+        return "仅H"
     signal = str((pair.get("ai") or {}).get("signal") or "") if isinstance(pair.get("ai"), dict) else ""
     if not signal:
         signal = str(pair_ai(pair).get("summary") or "")
@@ -133,23 +199,36 @@ def _signal(pair: dict, static: bool) -> str:
     return "缺数"
 
 
-def text_table(pairs, *, static: bool = False, decimals: int = 2) -> str:
-    """可复制的字符表：一对一行，保留周价/量及共振状态。"""
+def _text_value(data: dict, decimals: int, compact: bool) -> str:
+    week = metric(data, "week")
+    price, volume = week.get("pct"), week.get("vol_pct")
+    if number(price) is None and number(volume) is None:
+        return "—"
+    def value_text(value):
+        text = pct(value, decimals)
+        return text[:-1] if compact and text.endswith('%') else text
+    if number(price) is None:
+        return f'量{value_text(volume)}'
+    if number(volume) is None:
+        return value_text(price)
+    separator = '/' if compact else ' / '
+    return f'{value_text(price)}{separator}{value_text(volume)}'
+
+
+def text_table(pairs, *, static: bool = False, decimals: int = 2, compact: bool = False) -> str:
+    """可复制的字符表：一对一行，缺侧只用一个占位。"""
     entries = []
     for pair in pairs if isinstance(pairs, list) else []:
         if not isinstance(pair, dict) or not pair.get("name"):
             continue
-        values = []
-        for side in ("a", "h"):
-            data = pair.get(side) if isinstance(pair.get(side), dict) else {}
-            week = metric(data, "week")
-            values.append(f'{pct(week.get("pct"), decimals)} / {pct(week.get("vol_pct"), decimals)}')
+        values = [_text_value(side_data(pair, side), decimals, compact) for side in ("a", "h")]
         entries.append((pair, values))
     name_width = max([10] + [_width(str(pair['name'])) for pair, _ in entries])
-    field_width = max([18] + [_width(value) for _, values in entries for value in values])
-    rows = [f'{_pad("标的", name_width)}│{_pad("A 周价 / 量", field_width)}│'
-            f'{_pad("H 周价 / 量", field_width)}│共振',
-            f'{"─" * name_width}┼{"─" * field_width}┼{"─" * field_width}┼────────']
+    field_width = max([14 if compact else 16] + [_width(value) for _, values in entries for value in values])
+    unit = '%' if compact else ''
+    rows = [f'{_pad("标的", name_width)}│{_pad("A 价/量" + unit, field_width)}│'
+            f'{_pad("H 价/量" + unit, field_width)}│共振',
+            f'{"─" * name_width}┼{"─" * field_width}┼{"─" * field_width}┼──────']
     for pair, values in entries:
         rows.append(f'{_pad(str(pair["name"]), name_width)}│{_pad(values[0], field_width)}│'
                     f'{_pad(values[1], field_width)}│{_signal(pair, static)}')
@@ -167,8 +246,7 @@ def _code(pair: dict, side: str) -> str:
     catalog = _CATALOG.get(pair.get("name")) or {}
     if catalog.get(side):
         return str(catalog[side])
-    data = pair.get(side) if isinstance(pair.get(side), dict) else {}
-    value = str(data.get("symbol") or "")
+    value = str(side_data(pair, side).get("symbol") or "")
     if not value:
         return ""
     if side == "a" and len(value) == 8 and value[:2].lower() in ("sh", "sz") and value[2:].isdigit():
@@ -178,27 +256,27 @@ def _code(pair: dict, side: str) -> str:
     return value
 
 
-def _source(data: dict) -> str:
-    source = str(data.get("source") or "")
-    return "新浪财经MCP" if source.lower() == "sina" else source
-
-
-def _metric_text(data: dict, key: str, label: str, decimals: int) -> str:
-    value = metric(data, key)
-    if not value:
-        return f"{label} —"
-    price, volume = value.get("pct"), value.get("vol_pct")
-    if number(price) is None and number(volume) is None:
-        return f"{label} —"
-    return f"{label} {pct(price, decimals)}（量{pct(volume, decimals)}）"
-
-
 def _push_metric(data: dict, key: str, label: str, decimals: int) -> str:
     value = metric(data, key)
-    text = _metric_text(data, key, label, decimals)
-    color = COLORS[tone(value.get("pct"))]
-    return (f'<td data-period="{_esc(key)}" style="white-space:nowrap;">'
-            f'<span style="color:{color};font-weight:700;">{_esc(text)}</span></td>')
+    price, volume = value.get("pct"), value.get("vol_pct")
+    if number(price) is None and number(volume) is None:
+        if key != 'week':
+            return ''
+        return (f'<div data-period="{_esc(key)}" aria-label="{_esc(label)}缺数" '
+                f'style="color:{COLORS["missing"]};white-space:nowrap;">{_esc(label)}缺数</div>')
+    color = COLORS[tone(price if number(price) is not None else volume)]
+    title = '；'.join(part for part in (
+        f'{label}涨跌 {pct(price, decimals)}' if number(price) is not None else '',
+        f'{label}日均量变 {pct(volume, decimals)}' if number(volume) is not None else '') if part)
+    if number(price) is None:
+        text = f'{label} 量 {pct(volume, decimals)}'
+    elif number(volume) is None:
+        text = f'{label} {pct(price, decimals)}'
+    else:
+        text = f'{label} {pct(price, decimals)} / {pct(volume, decimals)}'
+    return (f'<div data-period="{_esc(key)}" title="{_esc(title)}" '
+            f'style="color:{color};font-weight:700;white-space:normal;word-break:normal;overflow-wrap:normal;">'
+            f'{_esc(text)}</div>')
 
 
 def _push_chart(data: dict) -> str:
@@ -206,110 +284,123 @@ def _push_chart(data: dict) -> str:
     lines = []
     for key, label in (("pct", "价"), ("vol_pct", "量")):
         value = week.get(key)
-        text = bar(value)
-        color = COLORS[tone(value)]
-        description = f"周{label} {pct(value)}" if number(value) is not None else f"周{label}缺数"
-        lines.append(f'<div style="color:{color};font:11px/1.15 Consolas,monospace;white-space:nowrap;" '
-                     f'title="{_esc(description)}">{label} {_esc(text)}</div>')
-    return f'<td data-chart="week">{"".join(lines)}</td>'
+        if number(value) is None:
+            continue
+        description = f"周{label} {pct(value)}"
+        lines.append(f'<div style="color:{COLORS[tone(value)]};font:9px/1.2 Consolas,PingFang SC,Microsoft YaHei,monospace;'
+                     f'white-space:nowrap;word-break:normal;overflow-wrap:normal;" '
+                     f'title="{_esc(description)}">{label} {_esc(bar(value))}</div>')
+    return ''.join(lines)
 
 
 def _push_overview(pairs) -> str:
     counts = overview(pairs)
-    bits = []
-    for key, label, color in STATUSES:
-        bits.append(f'<span style="color:{color};font-weight:700;">{label} {counts[key]}</span>')
+    bits = [f'<span style="color:{color};font-weight:700;">{label} {counts[key]}</span>'
+            for key, label, color in STATUSES if counts[key]]
     return '<div class="ev" data-sina-ah-overview="true"><b>共振</b> ' + ' / '.join(bits) + '</div>'
 
 
 def _push_table(pairs, start: int, periods, sides, decimals: int, level: int) -> str:
-    headers = ['标的 / 市场'] + [f'{label}涨跌 / 量变' for _, label in periods] + ['周字符图', '来源 / 截至']
-    head = ''.join(f'<th scope="col" style="color:#ffffff;text-align:left;white-space:nowrap;">{_esc(label)}</th>'
-                   for label in headers)
+    headers = (('标的', '24%'), ('价 / 量', '48%'), ('周图', '28%'))
+    head = ''.join(f'<th scope="col" style="width:{width};color:#ffffff;text-align:left;'
+                   f'white-space:nowrap;word-break:normal;">{_esc(label)}</th>'
+                   for label, width in headers)
     rows = []
     for index, pair in enumerate(pairs, start):
         name = str(pair.get("name") or "")
-        stripe = STRIPES[index % 2]
-        ai_stripe = AI_STRIPES[index % 2]
+        stripe, ai_stripe = STRIPES[index % 2], AI_STRIPES[index % 2]
         cells = []
-        for side, side_label in sides:
-            data = pair.get(side) if isinstance(pair.get(side), dict) else {}
+        pair_available = any(side_available(side_data(pair, side), periods) for side, _ in sides)
+        if not pair_available:
+            cells.append(f'<tr data-empty-pair="true" bgcolor="{stripe}" style="background:{stripe};">'
+                         f'<th scope="row" style="text-align:left;color:#172019;white-space:nowrap;">'
+                         f'<b>{_esc(name)}</b></th><td colspan="2" data-empty="true" '
+                         f'style="color:#52614f;">A/H 暂无行情</td></tr>')
+            rows.append(f'<tbody data-pair="{_esc(name)}">{"".join(cells)}</tbody>')
+            continue
+        for position, (side, side_label) in enumerate(sides):
+            data = side_data(pair, side)
             code = _code(pair, side)
-            source = _source(data)
-            as_of = str(data.get("as_of") or "")
-            code_html = f'<br><small style="color:#52614f;">{_esc(code)}</small>' if code else ''
-            date_html = f'<br><small>{_esc(as_of)}</small>' if as_of else ''
-            metrics_html = ''.join(_push_metric(data, key, label, decimals) for key, label in periods)
-            cells.append(
-                f'<tr data-side="{_esc(side)}" bgcolor="{stripe}" style="background:{stripe};">'
-                f'<th scope="row" style="text-align:left;color:#172019;white-space:nowrap;">'
-                f'<b>{_esc(name)}·{_esc(side_label)}</b>{code_html}</th>'
-                f'{metrics_html}{_push_chart(data)}'
-                f'<td style="color:#52614f;white-space:nowrap;">{_esc(source or "—")}{date_html}</td></tr>')
+            available = side_available(data, periods)
+            details = [f'<small style="display:block;color:#52614f;font-size:9px;line-height:1.2;">{_esc(code)}</small>'] if code and available else []
+            visible_name = f'{name}·{side_label}' if position == 0 else side_label
+            name_html = (f'<th scope="row" aria-label="{_esc(name)}·{_esc(side_label)}" '
+                         f'style="text-align:left;color:#172019;white-space:nowrap;word-break:normal;">'
+                         f'<b>{_esc(visible_name)}</b>{"".join(details)}</th>')
+            if available:
+                metrics_html = ''.join(_push_metric(data, key, label, decimals) for key, label in periods)
+                cells.append(f'<tr data-side="{_esc(side)}" bgcolor="{stripe}" style="background:{stripe};">'
+                             f'{name_html}<td style="padding:4px 3px;">{metrics_html}</td>'
+                             f'<td data-chart="week" style="padding:4px 3px;">{_push_chart(data)}</td></tr>')
+            else:
+                cells.append(f'<tr data-side="{_esc(side)}" data-empty="true" bgcolor="{stripe}" style="background:{stripe};">'
+                             f'{name_html}<td colspan="2" data-empty="true" style="color:#52614f;">暂无行情</td></tr>')
         ai = pair_ai(pair)
-        risk = f'；{_esc(ai["risk"])}' if level >= 1 and ai["risk"] else ''
+        risk = f'；{_esc(ai["risk"])}' if level >= 1 and ai['risk'] else ''
         cells.append(f'<tr data-ai="true" bgcolor="{ai_stripe}" style="background:{ai_stripe};">'
-                     f'<td colspan="{len(headers)}" style="color:#172019;">'
-                     f'<b>{_esc(name)}·AI 周解读</b> {_esc(ai["summary"])}{risk}</td></tr>')
+                     f'<td colspan="3" style="color:#172019;word-break:normal;">'
+                     f'<b aria-label="AI 周解读">AI</b> {_esc(ai["summary"])}{risk}</td></tr>')
         rows.append(f'<tbody data-pair="{_esc(name)}">{"".join(cells)}</tbody>')
     return (f'<table class="sina-ah-push-table" role="table" cellpadding="4" cellspacing="0" '
-            f'style="width:100%;border-collapse:collapse;font-size:11px;line-height:1.4;">'
-            f'<thead><tr bgcolor="#172019" style="background:#172019;">{head}</tr></thead>'
-            f'{"".join(rows)}</table>')
+            f'style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:11px;line-height:1.35;'
+            f'word-break:normal;overflow-wrap:normal;"><thead><tr bgcolor="#172019" '
+            f'style="background:#172019;">{head}</tr></thead>{"".join(rows)}</table>')
 
 
 def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
               decimals: int = 2, pulled_at: str = "") -> str:
-    """每 5 对一个顶层卡片，便于 PushPlus 分页时保持表格完整。"""
+    """每 5 对一个顶层卡片；续表只保留组号，图例只出现一次。"""
     if not isinstance(ah, dict):
         return ""
     pairs = [pair for pair in (ah.get("pairs") or [])
              if isinstance(pair, dict) and pair.get("name")]
     if not pairs:
         return ""
-    periods = list(periods or PERIODS)
+    requested = list(periods or PERIODS)
     sides = list(sides or SIDES)
+    periods = [(key, label) for key, label in requested if key == 'week' or any(
+        number(metric(side_data(pair, side), key).get(field)) is not None
+        for pair in pairs for side, _ in sides for field in ('pct', 'vol_pct'))] or requested
     count = ah.get("n_pairs") or len(pairs)
+    has_data = any(side_available(side_data(pair, side), periods) for pair in pairs for side, _ in sides)
+    if not has_data:
+        has_other = any(side_available(side_data(pair, side), PERIODS) for pair in pairs for side, _ in sides)
+        status = '暂无周行情' if has_other and all(key == 'week' for key, _ in periods) else '暂无行情'
+        return ('<div class="card sina-ah-card" data-sina-ah-part="1" data-empty="true">'
+                '<div class="hdr"><span class="tag">新浪财经 · A+H 量价</span></div>'
+                f'<div class="ev">{_esc(count)} 对；{status}</div></div>')
     sub = [f'{count} 对', '/'.join(label for _, label in periods)]
     if pulled_at:
         sub.append(f'拉取 {_esc(pulled_at)}')
-    sina_sides = ah.get("sina_sides")
-    alpha_sides = ah.get("alpha_sides")
-    if not isinstance(sina_sides, int):
-        sina_sides = sum(_source(pair.get(side) if isinstance(pair.get(side), dict) else {}) == '新浪财经MCP'
-                         for pair in pairs for side in ('a', 'h'))
-    if not isinstance(alpha_sides, int):
-        alpha_sides = sum(_source(pair.get(side) if isinstance(pair.get(side), dict) else {}) == 'AlphaPilot'
-                          for pair in pairs for side in ('a', 'h'))
-    if alpha_sides and sina_sides:
-        sub.append('来源 新浪财经MCP / AlphaPilot')
-    elif alpha_sides:
-        sub.append('来源 AlphaPilot')
-    else:
-        sub.append('来源 新浪财经MCP')
     if isinstance(ah.get("complete_pairs"), int) and isinstance(ah.get("expected_pairs"), int):
-        sub.append(f'双边 {ah["complete_pairs"]}/{ah["expected_pairs"]}')
+        complete, expected = ah['complete_pairs'], ah['expected_pairs']
+        sub.append(f'双边 {complete}/{expected}')
     group_ai = ah.get("ai") if isinstance(ah.get("ai"), dict) else {}
-    summary = str(group_ai.get("summary") or "")
+    summary = group_summary(group_ai)
     batches = [pairs[i:i + PUSH_BATCH] for i in range(0, len(pairs), PUSH_BATCH)]
+    has_week = any(number(metric(side_data(pair, side), 'week').get(field)) is not None
+                   for pair in pairs for side, _ in sides for field in ('pct', 'vol_pct'))
     output = []
     for index, batch in enumerate(batches):
-        title = '新浪财经 · A+H 量价' if index == 0 else 'A+H 量价续表'
-        continuation = f'第 {index + 1}/{len(batches)} 组' if index else ''
+        title = '新浪财经 · A+H 量价' if index == 0 else f'续表 {index + 1}/{len(batches)}'
         intro = ''
         if index == 0 and summary:
             intro += f'<div class="ev" data-sina-ah-summary="true"><b>AI 周量价</b> {_esc(summary)}</div>'
         if index == 0:
             intro += _push_overview(pairs)
-        legend = '<div class="ev" data-sina-ah-legend="true"><b>字符图</b> 价 / 量：右涨或放量，左跌或缩量；每格 1%，满格 5%；— 缺数。</div>'
-        output.append(f'<div class="card" data-sina-ah-part="{index + 1}"><div class="hdr">'
-                      f'<span class="tag">{title}</span><span class="sub">'
-                      f'{" · ".join(sub + ([continuation] if continuation else []))}</span></div>'
-                      f'{intro}{legend}{_push_table(batch, index * PUSH_BATCH, periods, sides, decimals, level)}</div>')
-    text = text_table(pairs, decimals=decimals)
-    output.append('<div class="card" data-sina-ah-text="true"><div class="hdr">'
-                  '<span class="tag">A+H 量价字符表</span></div>'
-                  '<pre style="margin:5px 0 0;padding:6px;background:#172019;color:#ffffff;'
-                  'font:11px/1.5 Consolas,monospace;white-space:pre;overflow:auto;">'
-                  f'{_esc(text)}</pre></div>')
+        if index == 0 and has_week:
+            intro += '<div class="ev" data-sina-ah-legend="true"><b>图</b> 右涨/放量，左跌/缩量；每格1%，满5%。</div>'
+        subtitle = (f'<span class="sub" data-sina-ah-meta="true" '
+                    f'style="min-width:0;word-break:normal;">{" · ".join(sub)}</span>') if index == 0 else ''
+        output.append(f'<div class="card sina-ah-card" data-sina-ah-part="{index + 1}">'
+                      f'<div class="hdr" style="flex-wrap:wrap;gap:4px 8px;">'
+                      f'<span class="tag">{title}</span>{subtitle}</div>'
+                      f'{intro}{_push_table(batch, index * PUSH_BATCH, periods, sides, decimals, level)}</div>')
+    if has_week:
+        text = text_table(pairs, decimals=decimals, compact=True)
+        output.append('<div class="card sina-ah-card" data-sina-ah-text="true"><div class="hdr">'
+                      '<span class="tag">A+H 量价字符表</span></div>'
+                      '<pre style="margin:5px 0 0;padding:6px;background:#172019;color:#ffffff;'
+                      'font:9px/1.5 Consolas,PingFang SC,Microsoft YaHei,monospace;font-size:clamp(8px,2.5vw,9px);white-space:pre;overflow:auto;">'
+                      f'{_esc(text)}</pre></div>')
     return ''.join(output)

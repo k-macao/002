@@ -100,7 +100,9 @@ class AuditTest(unittest.TestCase):
 
     def test_missing_data_dash_is_not_prose(self):
         data = '<table><tr><td>—</td><td>（量—）</td></tr></table><pre>标的│— / —</pre>'
+        compact = '<pre>标的│A 价/量│H 价/量│共振\n工商银行│—     │—     │缺数</pre>'
         self.assertEqual(hd._detect('F23', data, '', 'page')[0], 0)
+        self.assertEqual(hd._detect('F23', compact, '', 'page')[0], 0)
         self.assertEqual(hd._detect('F23', data + '<p>正文—仍然计入</p>', '', 'page')[0], 1)
 
     def test_report_has_no_secret_or_external_call(self):
