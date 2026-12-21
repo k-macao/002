@@ -1404,7 +1404,6 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     const grans=(d.periods&&d.periods.length)?d.periods.map(p=>[p.key,p.label]):view.PERIODS;
     const sides=(d.sides&&d.sides.length)?d.sides.map(x=>[x.key,x.label]):view.SIDES;
     const dec=decOf(d,'ah_vp','pct',2);
-    const meta=view.metadata(ah.pairs,sides);
     const hasWeek=ah.pairs.some(pair=>sides.some(([side])=>{const m=view.metric(view.sideData(pair,side),'week');return view.number(m.pct)!==null||view.number(m.vol_pct)!==null;}));
     if(ahSummary){
       const engine=ah.ai&&ah.ai.engine==='rules+deepseek'?'DeepSeek + 规则':'规则版';
@@ -1412,9 +1411,6 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       const bits=[`A+H 量价 <mark class="num">${total}</mark> 对`];
       if(typeof ah.complete_pairs==='number'&&typeof ah.expected_pairs==='number') bits.push(`双边 ${ah.complete_pairs}/${ah.expected_pairs}`);
       if(rep.pulled_at) bits.push(`拉取 ${esc(rep.pulled_at)}`);
-      const sourceText=view.metaText(meta,'source',sides),dateText=view.metaText(meta,'date',sides);
-      if(sourceText) bits.push(`来源 ${esc(sourceText)}`);
-      if(dateText) bits.push(`截至 ${esc(dateText)}`);
       if(hasWeek) bits.push(`AI：${engine}`);
       const summary=view.groupSummary(ah.ai);if(summary) bits.push(esc(summary));
       ahSummary.innerHTML=bits.join('；');

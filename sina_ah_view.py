@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from collections import Counter
 from html import escape
 
 import ah_analysis
@@ -257,82 +256,6 @@ def _code(pair: dict, side: str) -> str:
     return value
 
 
-def _source(data: dict) -> str:
-    source = str(data.get("source") or "")
-    return "新浪财经MCP" if source.lower() == "sina" else source
-
-
-def metadata(pairs, sides=SIDES) -> dict:
-    pairs = pairs if isinstance(pairs, list) else []
-    sources, dates = [], []
-    by_side = {}
-    for side, _ in sides:
-        by_side[side] = {"sources": [], "dates": []}
-        for pair in pairs:
-            data = side_data(pair, side)
-            source, date = _source(data), str(data.get("as_of") or "")
-            if source:
-                sources.append(source)
-                if source not in by_side[side]["sources"]:
-                    by_side[side]["sources"].append(source)
-            if date:
-                dates.append(date)
-                if date not in by_side[side]["dates"]:
-                    by_side[side]["dates"].append(date)
-    def common(values):
-        return Counter(values).most_common(1)[0][0] if values else ""
-    def unique(values):
-        return list(dict.fromkeys(values))
-    def side_common(field):
-        result = {}
-        for side, _ in sides:
-            values = []
-            for pair in pairs:
-                data = side_data(pair, side)
-                value = _source(data) if field == 'sources' else str(data.get('as_of') or '')
-                if value:
-                    values.append(value)
-            result[side] = common(values)
-        return result
-    source_side_common, date_side_common = side_common('sources'), side_common('dates')
-    def exceptions(field, side_values):
-        for side, _ in sides:
-            values = by_side[side][field]
-            expected = side_values.get(side) or common(sources if field == 'sources' else dates)
-            if len(values) > 1 and any(value != expected for value in values):
-                return True
-        return False
-    return {"sources": unique(sources), "dates": unique(dates),
-            "source": sources[0] if len(unique(sources)) == 1 else "",
-            "date": dates[0] if len(unique(dates)) == 1 else "",
-            "source_common": common(sources), "date_common": common(dates),
-            "source_by_side": {side: entry['sources'] for side, entry in by_side.items()},
-            "date_by_side": {side: entry['dates'] for side, entry in by_side.items()},
-            "source_side_common": source_side_common, "date_side_common": date_side_common,
-            "source_exceptions": exceptions('sources', source_side_common),
-            "date_exceptions": exceptions('dates', date_side_common)}
-
-
-def meta_text(meta: dict, field: str, sides=SIDES) -> str:
-    values = meta.get(field + 's') or []
-    if len(values) == 1:
-        return values[0]
-    if len(values) < 2:
-        return ""
-    grouped = meta.get(field + '_side_common') or {}
-    if len(set(value for value in grouped.values() if value)) > 1:
-        return ' / '.join(f'{label} {grouped[side]}' for side, label in sides if grouped.get(side))
-    return str(meta.get(field + '_common') or values[0])
-
-
-def row_meta(meta: dict, data: dict, side: str) -> dict:
-    source, date = _source(data), str(data.get("as_of") or "")
-    expected_source = (meta.get('source_side_common') or {}).get(side) or meta.get('source_common')
-    expected_date = (meta.get('date_side_common') or {}).get(side) or meta.get('date_common')
-    return {'source': source if source and source != expected_source else '',
-            'date': date if date and date != expected_date else ''}
-
-
 def _push_metric(data: dict, key: str, label: str, decimals: int) -> str:
     value = metric(data, key)
     price, volume = value.get("pct"), value.get("vol_pct")
@@ -377,7 +300,7 @@ def _push_overview(pairs) -> str:
     return '<div class="ev" data-sina-ah-overview="true"><b>共振</b> ' + ' / '.join(bits) + '</div>'
 
 
-def _push_table(pairs, start: int, periods, sides, decimals: int, level: int, meta: dict) -> str:
+def _push_table(pairs, start: int, periods, sides, decimals: int, level: int) -> str:
     headers = (('标的', '24%'), ('价 / 量', '48%'), ('周图', '28%'))
     head = ''.join(f'<th scope="col" style="width:{width};color:#ffffff;text-align:left;'
                    f'white-space:nowrap;word-break:normal;">{_esc(label)}</th>'
@@ -399,11 +322,7 @@ def _push_table(pairs, start: int, periods, sides, decimals: int, level: int, me
             data = side_data(pair, side)
             code = _code(pair, side)
             available = side_available(data, periods)
-            exceptions = row_meta(meta, data, side)
             details = [f'<small style="display:block;color:#52614f;font-size:9px;line-height:1.2;">{_esc(code)}</small>'] if code and available else []
-            for field, value in exceptions.items():
-                if value:
-                    details.append(f'<small style="display:block;color:#52614f;font-size:8px;line-height:1.2;white-space:nowrap;">{_esc(value)}</small>')
             visible_name = f'{name}·{side_label}' if position == 0 else side_label
             name_html = (f'<th scope="row" aria-label="{_esc(name)}·{_esc(side_label)}" '
                          f'style="text-align:left;color:#172019;white-space:nowrap;word-break:normal;">'
@@ -430,7 +349,7 @@ def _push_table(pairs, start: int, periods, sides, decimals: int, level: int, me
 
 def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
               decimals: int = 2, pulled_at: str = "") -> str:
-    """每 5 对一个顶层卡片；续表只保留组号，来源与图例只出现一次。"""
+    """每 5 对一个顶层卡片；续表只保留组号，图例只出现一次。"""
     if not isinstance(ah, dict):
         return ""
     pairs = [pair for pair in (ah.get("pairs") or [])
@@ -443,7 +362,6 @@ def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
         number(metric(side_data(pair, side), key).get(field)) is not None
         for pair in pairs for side, _ in sides for field in ('pct', 'vol_pct'))] or requested
     count = ah.get("n_pairs") or len(pairs)
-    meta = metadata(pairs, sides)
     has_data = any(side_available(side_data(pair, side), periods) for pair in pairs for side, _ in sides)
     if not has_data:
         has_other = any(side_available(side_data(pair, side), PERIODS) for pair in pairs for side, _ in sides)
@@ -451,22 +369,9 @@ def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
         return ('<div class="card sina-ah-card" data-sina-ah-part="1" data-empty="true">'
                 '<div class="hdr"><span class="tag">新浪财经 · A+H 量价</span></div>'
                 f'<div class="ev">{_esc(count)} 对；{status}</div></div>')
-    source_text = meta_text(meta, 'source', sides)
-    if not source_text:
-        if ah.get('alpha_sides') and not ah.get('sina_sides'):
-            source_text = 'AlphaPilot'
-        elif ah.get('alpha_sides') and ah.get('sina_sides'):
-            source_text = '新浪财经MCP / AlphaPilot'
-        else:
-            source_text = '新浪财经MCP'
     sub = [f'{count} 对', '/'.join(label for _, label in periods)]
     if pulled_at:
         sub.append(f'拉取 {_esc(pulled_at)}')
-    if source_text:
-        sub.append('来源 ' + _esc(source_text))
-    date_text = meta_text(meta, 'date', sides)
-    if date_text:
-        sub.append('截至 ' + _esc(date_text))
     if isinstance(ah.get("complete_pairs"), int) and isinstance(ah.get("expected_pairs"), int):
         complete, expected = ah['complete_pairs'], ah['expected_pairs']
         sub.append(f'双边 {complete}/{expected}')
@@ -490,7 +395,7 @@ def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
         output.append(f'<div class="card sina-ah-card" data-sina-ah-part="{index + 1}">'
                       f'<div class="hdr" style="flex-wrap:wrap;gap:4px 8px;">'
                       f'<span class="tag">{title}</span>{subtitle}</div>'
-                      f'{intro}{_push_table(batch, index * PUSH_BATCH, periods, sides, decimals, level, meta)}</div>')
+                      f'{intro}{_push_table(batch, index * PUSH_BATCH, periods, sides, decimals, level)}</div>')
     if has_week:
         text = text_table(pairs, decimals=decimals, compact=True)
         output.append('<div class="card sina-ah-card" data-sina-ah-text="true"><div class="hdr">'

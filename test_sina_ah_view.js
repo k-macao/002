@@ -86,20 +86,13 @@ test('static mode labels missing data without inventing quotes',()=>{
   assert.match(view.renderOverview([pair()],{available:true}),/data-state="ready"/);
 });
 
-test('only exceptions repeat source/date and names are shown once',()=>{
+test('table omits source/date even when row metadata differs',()=>{
   const rows=[pair('工商银行'),pair('中国银行')];
   for(const row of rows){row.a.source='新浪财经MCP';row.a.as_of='2026-12-11';row.h.source='AlphaPilot';row.h.as_of='2026-12-11';}
-  let meta=view.metadata(rows);
-  assert.equal(view.metaText(meta,'source'),'A 新浪财经MCP / H AlphaPilot');
-  assert.equal(view.metaText(meta,'date'),'2026-12-11');
-  assert.equal(meta.source_exceptions,false);
-  assert.equal(meta.date_exceptions,false);
   rows[1].a.source='AlphaPilot';rows[1].a.as_of='2026-12-10';
-  meta=view.metadata(rows);
-  assert.equal(meta.source_exceptions,true);
-  assert.deepEqual(view.rowMeta(meta,rows[1].a,'a'),{source:'AlphaPilot',date:'2026-12-10'});
   const html=view.renderTable(rows);
-  assert.match(html,/data-source-mode="rows"/);
+  assert.equal((html.match(/<th scope="col">/g)||[]).length,3);
+  assert.doesNotMatch(html,/来源|截至|AlphaPilot|新浪财经MCP|2026-12-1[01]|data-source-mode|sina-ah-source/);
   assert.equal((html.match(/<b>工商银行·A<\/b>/g)||[]).length,1);
   assert.doesNotMatch(html,/<b>工商银行·H<\/b>/);
   assert.match(html,/aria-label="工商银行·H"/);

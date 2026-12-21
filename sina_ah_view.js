@@ -102,33 +102,6 @@
     if(fallback[side]) return String(fallback[side]);
     return normalizeCode(pair[side]&&pair[side].symbol,side);
   }
-  function source(data){ const value=String(data&&data.source||''); return value.toLowerCase()==='sina'?'新浪财经MCP':value; }
-  function metadata(pairs,sides=SIDES){
-    const sources=[],dates=[],bySide={};
-    for(const [side] of sides){
-      bySide[side]={sources:[],dates:[]};
-      for(const pair of Array.isArray(pairs)?pairs:[]){const data=sideData(pair,side),src=source(data),date=String(data.as_of||'');if(src){sources.push(src);if(!bySide[side].sources.includes(src)) bySide[side].sources.push(src);}if(date){dates.push(date);if(!bySide[side].dates.includes(date)) bySide[side].dates.push(date);}}
-    }
-    const unique=values=>Array.from(new Set(values));
-    const common=values=>{const counts=new Map();for(const value of values) counts.set(value,(counts.get(value)||0)+1);let best='',n=0;for(const [value,count] of counts) if(count>n){best=value;n=count;}return best;};
-    const sourceCommon=common(sources),dateCommon=common(dates);
-    const sideCommon=field=>Object.fromEntries(sides.map(([side])=>[side,common((Array.isArray(pairs)?pairs:[]).map(pair=>{const data=sideData(pair,side);return field==='sources'?source(data):String(data.as_of||'');}).filter(Boolean))]));
-    const sourceSideCommon=sideCommon('sources'),dateSideCommon=sideCommon('dates');
-    const exceptions=(field,expected)=>sides.some(([side])=>bySide[side][field].length>1&&bySide[side][field].some(value=>value!==(expected[side]||'')));
-    return {sources:unique(sources),dates:unique(dates),source:unique(sources).length===1?sources[0]:'',date:unique(dates).length===1?dates[0]:'',source_common:sourceCommon,date_common:dateCommon,
-      source_by_side:Object.fromEntries(Object.entries(bySide).map(([side,v])=>[side,v.sources])),date_by_side:Object.fromEntries(Object.entries(bySide).map(([side,v])=>[side,v.dates])),source_side_common:sourceSideCommon,date_side_common:dateSideCommon,source_exceptions:exceptions('sources',sourceSideCommon),date_exceptions:exceptions('dates',dateSideCommon)};
-  }
-  function metaText(meta,field,sides=SIDES){
-    const values=meta[field+'s']||[];if(values.length===1) return values[0];if(values.length<2) return '';
-    const grouped=meta[field+'_side_common']||{};
-    if(new Set(Object.values(grouped).filter(Boolean)).size>1) return sides.filter(([side])=>grouped[side]).map(([side,label])=>label+' '+grouped[side]).join(' / ');
-    return String(meta[field+'_common']||values[0]);
-  }
-  function rowMeta(meta,data,side){
-    const src=source(data),date=String(data.as_of||'');
-    const expectedSource=(meta.source_side_common||{})[side]||meta.source_common,expectedDate=(meta.date_side_common||{})[side]||meta.date_common;
-    return {source:src&&src!==expectedSource?src:'',date:date&&date!==expectedDate?date:''};
-  }
   function metricCell(data,key,label,decimals){
     const m=metric(data,key),price=number(m.pct),volume=number(m.vol_pct);
     if(price===null&&volume===null) return key==='week'?`<td class="sina-ah-metric" data-period="${esc(key)}"><span class="sina-ah-missing">${esc(label)}缺数</span></td>`:`<td class="sina-ah-metric" data-period="${esc(key)}" aria-hidden="true"></td>`;
@@ -176,37 +149,34 @@
     const sides=Array.isArray(options.sides)&&options.sides.length?options.sides:SIDES;
     const periods=options.static?requested:requested.filter(([key])=>key==='week'||list.some(pair=>sides.some(([side])=>{const m=metric(sideData(pair,side),key);return number(m.pct)!==null||number(m.vol_pct)!==null;})));
     const decimals=Number.isInteger(options.decimals)?options.decimals:2;
-    const directory=options.directory||{},meta=metadata(list,sides);
-    const showSource=!options.static&&meta.source_exceptions,showDate=!options.static&&meta.date_exceptions;
-    const sourceMode=showSource||showDate?'rows':'hidden';
-    const headers=['标的 / 市场',...periods.map(p=>p[1]+'涨跌 / 量变'),'周字符图',...(sourceMode==='rows'?['来源 / 截至']:[])];
+    const directory=options.directory||{};
+    const headers=['标的 / 市场',...periods.map(p=>p[1]+'涨跌 / 量变'),'周字符图'];
     const head=headers.map(h=>`<th scope="col">${esc(h)}</th>`).join('');
     if(!options.static&&list.length&&!list.some(pair=>sides.some(([side])=>sideAvailable(sideData(pair,side),periods)))){
-      return `<table class="sina-ah-table" data-source-mode="${sourceMode}" aria-label="A+H 量价字符表格"><tbody><tr class="sina-ah-side" data-empty-pair="true"><th class="sina-ah-name" scope="row"><b>A/H</b></th><td class="sina-ah-empty" colspan="${headers.length-1}">暂无行情</td></tr></tbody></table>`;
+      return `<table class="sina-ah-table" aria-label="A+H 量价字符表格"><tbody><tr class="sina-ah-side" data-empty-pair="true"><th class="sina-ah-name" scope="row"><b>A/H</b></th><td class="sina-ah-empty" colspan="${headers.length-1}">暂无行情</td></tr></tbody></table>`;
     }
     const body=list.map((pair,index)=>{
       const name=String(pair.name),stripe=index%2?'even':'odd';
       const codes={a:code(pair,'a',directory),h:code(pair,'h',directory)};
       const pairAvailable=sides.some(([side])=>sideAvailable(sideData(pair,side),periods));
       if(!options.static&&!pairAvailable){
-        return `<tbody class="sina-ah-pair sina-ah-${stripe}" data-pair="${esc(name)}" data-code-a="${esc(codes.a)}" data-code-h="${esc(codes.h)}"><tr class="sina-ah-side" data-empty-pair="true"><th class="sina-ah-name" scope="row"><b>${esc(name)}</b></th><td class="sina-ah-empty" colspan="${periods.length+1+(sourceMode==='rows'?1:0)}" data-empty="true">A/H 暂无行情</td></tr></tbody>`;
+        return `<tbody class="sina-ah-pair sina-ah-${stripe}" data-pair="${esc(name)}" data-code-a="${esc(codes.a)}" data-code-h="${esc(codes.h)}"><tr class="sina-ah-side" data-empty-pair="true"><th class="sina-ah-name" scope="row"><b>${esc(name)}</b></th><td class="sina-ah-empty" colspan="${periods.length+1}" data-empty="true">A/H 暂无行情</td></tr></tbody>`;
       }
       const sideRows=sides.map(([side,label],position)=>{
-        const data=sideData(pair,side),exceptions=rowMeta(meta,data,side),available=sideAvailable(data,periods);
+        const data=sideData(pair,side),available=sideAvailable(data,periods);
         const visibleName=position===0?name+'·'+label:label;
         const nameCell=`<th class="sina-ah-name" scope="row" aria-label="${esc(name)}·${esc(label)}"><b>${esc(visibleName)}</b>${codes[side]&&(options.static||available)?`<small class="sina-ah-code">${esc(codes[side])}</small>`:''}</th>`;
         if(!available){
           const empty=options.static?'':'暂无行情';
-          return `<tr class="sina-ah-side" data-side="${esc(side)}" data-empty="true">${nameCell}<td class="sina-ah-empty" colspan="${periods.length+1+(sourceMode==='rows'?1:0)}" data-empty="true">${empty}</td></tr>`;
+          return `<tr class="sina-ah-side" data-side="${esc(side)}" data-empty="true">${nameCell}<td class="sina-ah-empty" colspan="${periods.length+1}" data-empty="true">${empty}</td></tr>`;
         }
-        const sourceCell=sourceMode==='rows'?`<td class="sina-ah-source">${showSource&&exceptions.source?`<span>${esc(exceptions.source)}</span>`:''}${showDate&&exceptions.date?`<small>${esc(exceptions.date)}</small>`:''}</td>`:'';
-        return `<tr class="sina-ah-side" data-side="${esc(side)}">${nameCell}${periods.map(([key,gl])=>metricCell(data,key,gl,decimals)).join('')}${chartCell(data,options.static)}${sourceCell}</tr>`;
+        return `<tr class="sina-ah-side" data-side="${esc(side)}">${nameCell}${periods.map(([key,gl])=>metricCell(data,key,gl,decimals)).join('')}${chartCell(data,options.static)}</tr>`;
       }).join('');
       if(options.static) return `<tbody class="sina-ah-pair sina-ah-${stripe}" data-pair="${esc(name)}" data-code-a="${esc(codes.a)}" data-code-h="${esc(codes.h)}">${sideRows}</tbody>`;
       const ai=pairAi(pair,false);
       return `<tbody class="sina-ah-pair sina-ah-${stripe}" data-pair="${esc(name)}" data-code-a="${esc(codes.a)}" data-code-h="${esc(codes.h)}">${sideRows}<tr class="sina-ah-ai" data-ai="true"><td colspan="${headers.length}"><b aria-label="${esc(name)} AI 周解读">AI</b> <span>${esc(ai.summary)}</span>${ai.risk?` <small class="sina-ah-risk">${esc(ai.risk)}</small>`:''}</td></tr></tbody>`;
     }).join('\n');
-    return `<table class="sina-ah-table" data-source-mode="${sourceMode}" aria-label="A+H 量价字符表格"><thead><tr>${head}</tr></thead>${body||`<tbody><tr><td colspan="${headers.length}">暂无 A+H 行情</td></tr></tbody>`}</table>`;
+    return `<table class="sina-ah-table" aria-label="A+H 量价字符表格"><thead><tr>${head}</tr></thead>${body||`<tbody><tr><td colspan="${headers.length}">暂无 A+H 行情</td></tr></tbody>`}</table>`;
   }
   function renderOverview(pairs,options={}){
     const counts=overview(pairs),available=options.available!==false;
@@ -218,5 +188,5 @@
     const accessible=STATUSES.map(([key,label])=>`${label} ${counts[key]} 对`).join('；');
     return `<div class="sina-ah-overview" data-state="ready"><div class="sina-ah-overview-title"><b>一周 A/H 共振</b></div><div class="sina-ah-overview-stats">${stats}</div><div class="sina-ah-stack" role="img" aria-label="${esc(accessible)}">${stack}</div></div>`;
   }
-  return {PERIODS,SIDES,STATUSES,esc,number,tone,pct,bar,metric,sideData,sideAvailable,overview,pairAi,groupSummary,code,width,metadata,metaText,rowMeta,renderTable,renderOverview,renderText};
+  return {PERIODS,SIDES,STATUSES,esc,number,tone,pct,bar,metric,sideData,sideAvailable,overview,pairAi,groupSummary,code,width,renderTable,renderOverview,renderText};
 });

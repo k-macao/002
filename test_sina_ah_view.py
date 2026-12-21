@@ -164,8 +164,10 @@ class PushTableTest(unittest.TestCase):
         self.assertNotIn('周 —', out)
         self.assertIn('·····│▰▰···', out)
         self.assertIn('▰▰▰▰▰│·····', out)
-        self.assertIn('AlphaPilot', out)
-        self.assertIn('2026-12-11', out)
+        self.assertNotIn('来源', out)
+        self.assertNotIn('截至', out)
+        self.assertNotIn('AlphaPilot', out)
+        self.assertNotIn('2026-12-11', out)
         self.assertIn('双边 1/2', out)
         self.assertIn('data-chart="week"', out)
         self.assertIn('data-sina-ah-text="true"', out)
@@ -205,24 +207,13 @@ class PushTableTest(unittest.TestCase):
         self.assertNotIn('data-ai=', empty)
         self.assertNotIn('data-sina-ah-text', empty)
 
-    def test_source_and_date_are_global_unless_an_exception(self):
+    def test_source_and_date_are_not_rendered(self):
         rows = [pair('工商银行'), pair('中国银行')]
-        meta = view.metadata(rows)
-        self.assertEqual(view.meta_text(meta, 'source'), 'A 新浪财经MCP / H AlphaPilot')
-        self.assertEqual(view.meta_text(meta, 'date'), '2026-12-11')
-        self.assertFalse(meta['source_exceptions'])
-        self.assertFalse(meta['date_exceptions'])
         rows[1]['a'].update(source='AlphaPilot', as_of='2026-12-10')
-        meta = view.metadata(rows)
-        self.assertEqual(view.meta_text(meta, 'source'), 'A 新浪财经MCP / H AlphaPilot')
-        self.assertEqual(view.meta_text(meta, 'date'), '2026-12-11')
-        self.assertTrue(meta['source_exceptions'])
-        self.assertTrue(meta['date_exceptions'])
-        self.assertEqual(view.row_meta(meta, rows[1]['a'], 'a'),
-                         {'source': 'AlphaPilot', 'date': '2026-12-10'})
         out = view.push_html({'pairs': rows})
         self.assertEqual(out.count('data-sina-ah-meta'), 1)
-        self.assertEqual(out.count('2026-12-10'), 1)
+        for text in ('来源', '截至', 'AlphaPilot', '2026-12-10', '2026-12-11'):
+            self.assertNotIn(text, out)
 
     def test_pagination_keeps_all_pairs_and_tables_intact(self):
         pairs = [pair(item['name'], 1 if index % 2 else -1, -1 if index % 2 else 1)
@@ -251,8 +242,8 @@ class PushTableTest(unittest.TestCase):
         self.assertEqual(sum(page.count('data-sina-ah-meta') for page in pages), 1)
         self.assertEqual(sum(page.count('data-sina-ah-legend') for page in pages), 1)
         self.assertEqual(sum(page.count('拉取 ') for page in pages), 0)
-        self.assertEqual(sum(page.count('来源 ') for page in pages), 1)
-        self.assertEqual(sum(page.count('截至 ') for page in pages), 1)
+        self.assertEqual(sum(page.count('来源') for page in pages), 0)
+        self.assertEqual(sum(page.count('截至') for page in pages), 0)
 
 
 class PageSkeletonTest(unittest.TestCase):
