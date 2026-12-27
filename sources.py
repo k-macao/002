@@ -7215,7 +7215,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 line += '</div>'
                 rows.append(line)
         return (
-            f'<div style="margin:10px 0 0;padding:12px 14px;background:{panel};border:1px solid {rule};border-radius:10px;">'
+            f'<div style="margin:10px 0 0;padding:12px 14px;background:{paper_lift};border:1px solid {rule};border-radius:10px;">'
             f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
             f'<b style="font-size:14px;color:{ink};">{col}</b>'
             f'<span style="font-size:11px;color:{muted};">{as_of} · 7 个标的（含指数）</span>'
