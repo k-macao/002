@@ -6413,30 +6413,43 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             return ""
         return f'<div style="margin-top:4px;">{"".join(parts)}</div>'
 
+    _REPO_007_CACHE = globals().setdefault("_REPO_007_CACHE", {"at": 0.0, "data": None})
+
     def _fetch_007_research_meta() -> list[dict]:
-        """调用 GitHub API 读取 k-macao/007 仓库中研报模块的最新提交与直达链接。"""
+        """并发读取 k-macao/007 研报模块最新提交与直达链接，带 15 分钟进程内缓存。"""
+        now_ts = time.time()
+        if _REPO_007_CACHE["data"] is not None and (now_ts - _REPO_007_CACHE["at"]) < 900:
+            return _REPO_007_CACHE["data"]
+        import concurrent.futures
         import urllib.request
         targets = (
             ("foreign_institution_weekly.py", "国外投行一周研报"),
             ("hk_brokers.py", "香港 12 家券商动态与研报"),
             ("equity_research_column.py", "机构级个股投研九章深度"),
         )
-        out: list[dict] = []
         headers = {"User-Agent": "002-brief-bot/1.0", "Accept": "application/vnd.github+json"}
-        for fname, label in targets:
+
+        def _one(item: tuple[str, str]) -> dict:
+            fname, label = item
             api = f"https://api.github.com/repos/k-macao/007/commits?path={fname}&per_page=1"
             blob_url = f"https://github.com/k-macao/007/blob/main/{fname}"
             try:
                 req = urllib.request.Request(api, headers=headers)
-                with urllib.request.urlopen(req, timeout=6) as resp:
+                with urllib.request.urlopen(req, timeout=5) as resp:
                     arr = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
                 if isinstance(arr, list) and arr:
                     c = arr[0].get("commit") or {}
                     msg = str(c.get("message") or "").splitlines()[0].strip()
                     dt = str((c.get("committer") or {}).get("date") or "")[:10]
-                    out.append({"file": fname, "label": label, "date": dt, "msg": msg, "url": blob_url})
+                    return {"file": fname, "label": label, "date": dt, "msg": msg, "url": blob_url}
             except Exception:
-                out.append({"file": fname, "label": label, "date": "", "msg": "待实时拉取", "url": blob_url})
+                pass
+            return {"file": fname, "label": label, "date": "", "msg": "待实时拉取", "url": blob_url}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
+            out = list(ex.map(_one, targets))
+        _REPO_007_CACHE["at"] = now_ts
+        _REPO_007_CACHE["data"] = out
         return out
 
     def _policy_institution_html(tight: bool = False) -> str:
@@ -6597,12 +6610,15 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         return (
             f'<div class="card"><div class="hdr"><span class="tag">AI 政策分析</span>'
             f'<span class="sub">{policy["mentions"]} 条政策提及 · {policy["sources_hit"]} 个数据源</span></div>'
+            f'<div style="font-size:10px;color:{muted};margin:2px 0 3px;">① 核心结论</div>'
             f'<div class="txt">{_hl_policy(policy["headline"])}</div>'
-            f'{_policy_extra_html(tight)}'
-            f'{_policy_institution_html(tight)}'
+            f'<div style="font-size:10px;color:{muted};margin:6px 0 3px;">② 维度热度与官方口径</div>'
             f'<table class="tbl-sub">{"".join(rows)}</table>'
+            f'{_policy_extra_html(tight)}'
+            f'<div style="font-size:10px;color:{muted};margin:6px 0 2px;">③ 机构研报交叉验证</div>'
+            f'{_policy_institution_html(tight)}'
             f'<div class="ftr">政策取向由鹰派 / 鸽派词库判定（否定表述自动反转，如「不再那么鸽派」计为鹰派）· '
-            f'含投行 / PE-VC 基金 / 券商研报视角框架解读 · 与「AI 每日总结」「AI 板块机会」共用同一批抓取标题</div></div>'
+            f'结构按「核心结论 → 维度与官方口径 → 机构研报交叉验证」组织 · 与「AI 每日总结」「AI 板块机会」共用同一批抓取标题</div></div>'
         )
 
     policy_card = _policy_card()
