@@ -7129,7 +7129,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         f'.td-bdr{{border-bottom:1px solid {rule};}}'
         f'.ev{{margin:2px 0 0 12px;color:{muted};font-size:11px;word-break:break-all;}}'
         f'.lnk{{color:{ink};text-decoration:underline;text-decoration-color:{black};}}'
-        f'.hl{{color:{black};background:{neon_green};padding:1px 3px;border-radius:3px;font-weight:700;}}'
+        f'.hl{{color:{ink};font-weight:700;}}'
         f'.hl-d{{color:#6b6b6b;background:#e8e8e8;padding:1px 3px;border-radius:3px;font-weight:700;}}'
         f'.tag.num,.hl.num{{background:transparent;padding:0;border-radius:0;}}'
         f'.tag-d.num,.hl-d.num{{background:transparent;padding:0;border-radius:0;}}'
@@ -7484,7 +7484,10 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div style="color:{ink};font-size:20px;font-weight:800;">章鱼 AI·全景分析（对冲组合002）</div>'
             f'<div style="color:{muted};font-size:11px;margin-top:4px;">对冲组合量化策略 · 全网 AI 调研境内外数据，由多个大模型混合部署。</div>'
             f'</div>{mtx_html}</div></div>'
-            # 「AI 量化日报」放最开头：量化信号是决策入口，先给仓位与五维结论，再往下看叙事型栏目。
+            # 「指标实测」与「挖掘机技术哪家强？」放最开头。
+            + _indicator_lab_card(deep_level, indicator)
+            + _render_hk_radar(deep_level)
+            # 「AI 量化日报」紧随其后：量化信号是决策入口，先给仓位与五维结论，再往下看叙事型栏目。
             + _render_quant(deep_level)
             + _brief_card(deep_level)
             + kanpan_card
@@ -7497,9 +7500,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + policy_deep_cards
             + opportunities_card
             + _render_indie_radar(deep_level)
-            + _render_hk_radar(deep_level)
             + _render_big_v(deep_level)
-            + _indicator_lab_card(deep_level, indicator)
             + _news_card(per_source)
             + f'<div style="margin:8px 0 0;color:{muted};font-size:10px;text-align:center;">数据仅供参考，不构成投资建议</div>'
             + f'<div style="margin:6px 0 0;padding:6px 4px 0;border-top:1px solid {rule};color:{ink};font-size:10px;text-align:center;font-weight:700;">{_esc(author)}</div>'
