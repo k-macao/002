@@ -332,6 +332,21 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_text(HTTPStatus.OK, indie_radar.prompt_today(),
                                       "text/plain; charset=utf-8")
             return self.send_json(HTTPStatus.OK, report)
+        if path in ("/api/hk-radar", "/api/hk-community-radar"):
+            # 「挖掘机技术哪家强？」：每次新鲜出炉挖掘 7 个港股标的（含指数）再推入栏目。
+            # ?format=prompt 返回 AI 提示词；?force=0 可复用短期缓存。
+            qs = parse_qs(query)
+            fmt = (qs.get("format") or ["json"])[0].strip().lower()
+            force_live = (qs.get("force") or ["1"])[0].strip().lower() not in ("0", "false", "no", "off")
+            try:
+                import hk_radar
+                if fmt in ("prompt", "ai", "ai-prompt"):
+                    return self.send_text(HTTPStatus.OK, hk_radar.prompt_today(),
+                                          "text/plain; charset=utf-8")
+                report = hk_radar.discover_fresh(force=force_live)
+            except Exception as error:
+                return self.send_json(HTTPStatus.OK, {"error": str(error)})
+            return self.send_json(HTTPStatus.OK, report)
         if path == "/api/ah":
             # 「A+H 溢价看板」：A 侧同花顺（腾讯兜底）× H 侧东财 × 汇率中间价，
             # 模块内 900s 缓存；无双边行情时 ok=False 如实返回，页面整段省略。

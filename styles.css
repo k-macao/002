@@ -1617,3 +1617,71 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
 .sina-ah-copy:hover { background: #31442a; }
 .sina-ah-copy:focus-visible { outline: 2px solid #b5e61d; outline-offset: 2px; }
 .sina-ah-text { max-height: 180px; margin: 0; padding: 6px 8px; overflow: auto; color: #edf6e4; font: 11px/1.4 "Sina AH Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Courier New", monospace; scrollbar-color: #6d9b28 #172019; white-space: pre; }
+
+/* 港股社区热度雷达 · 七标的（含指数） */
+.hk-radar-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.hk-radar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hk-radar-code {
+  font-weight: 500;
+  opacity: 0.7;
+  font-size: 0.85em;
+}
+.hk-radar-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: 0.75em;
+  border-radius: 3px;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.hk-radar-badge-index {
+  background: rgba(255, 193, 7, 0.2);
+  color: #b45309;
+  border: 1px solid rgba(255, 193, 7, 0.45);
+}
+.hk-radar-badge-stock {
+  background: rgba(59, 130, 246, 0.14);
+  color: #1d4ed8;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+.hk-radar-meta {
+  font-size: 0.84em;
+  opacity: 0.8;
+  margin: 0;
+}
+.hk-radar-thesis,
+.hk-radar-kv {
+  font-size: 0.9em;
+  line-height: 1.5;
+  margin: 0;
+}
+.hk-radar-plats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.hk-radar-plat {
+  font-size: 0.75em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(128, 128, 128, 0.12);
+}
+.hk-radar-srcs {
+  font-size: 0.78em;
+  opacity: 0.8;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hk-radar-srcs a {
+  text-decoration: underline;
+}
