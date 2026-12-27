@@ -6414,37 +6414,92 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         return f'<div style="margin-top:4px;">{"".join(parts)}</div>'
 
     def _policy_institution_html(tight: bool = False) -> str:
-        """投资机构（投行 / PEVC 基金 / 券商）研报视角解读（基于当日 policy 维度与取向动态生成）。"""
-        stance = policy.get("stance") or "中性"
-        top_dims = [d.get("name", "") for d in (policy.get("dimensions") or []) if d.get("name")][:3]
-        focus = " / ".join(top_dims) if top_dims else "宏观与产业政策"
-        if "鸽" in stance or "利好" in stance or "偏多" in stance:
-            ib_view = f"聚焦 {focus} 带来的估值修复与跨市场并购/再融资窗口改善，关注港股与中概核心资产定价锚。"
-            pe_view = f"围绕 {focus} 加速布局政策顺风的硬科技与AI应用标的，偏好现金流改善、退出路径清晰的中后期项目。"
-            broker_view = f"建议沿 {focus} 主线增配高弹性科技龙头与盈利触底板块，同步用高股息红利对冲外围利率波动。"
-        elif "鹰" in stance or "利空" in stance or "偏空" in stance:
-            ib_view = f"{focus} 偏紧环境下优先评估跨境估值折价与汇率/融资成本风险，关注防御性现金流资产。"
-            pe_view = f"控制 {focus} 相关赛道一级估值倍数，向具自主可控与国产替代壁垒的确定性资产集中。"
-            broker_view = f"短期建议均衡防御，降低对利率敏感资产暴露，围绕 {focus} 跟踪政策底与盈利拐点信号。"
+        """从当日真实抓取的 brief 条目中检索投行 / PE-VC 基金 / 券商相关的
+        新闻报道、视频内容、文章直播与研报内容，并输出 AI 汇总；未命中时诚实说明，不编造。"""
+        inst_kws = (
+            "高盛", "摩根", "大摩", "小摩", "瑞银", "花旗", "美银", "汇丰", "德银", "中金", "中信", "国泰君安",
+            "海通", "华泰", "招商证券", "国信", "浙商", "广发", "申万", "券商", "投行", "研报", "研究报告",
+            "PE", "VC", "风投", "私募", "创投", "基金", "红杉", "高瓴", "软银", "黑石", "桥水", "路演", "直播",
+            "视频", "深度文章", "Goldman", "Morgan", "JPMorgan", "UBS", "Citi", "BlackRock", "Sequoia",
+        )
+        matched: list[dict] = []
+        seen_titles: set[str] = set()
+        raw_sources = brief.get("sources") if isinstance(brief, dict) else None
+        if isinstance(raw_sources, dict):
+            iter_groups = raw_sources.items()
+        elif isinstance(raw_sources, list):
+            iter_groups = ((s.get("name", "") if isinstance(s, dict) else "", s.get("items", []) if isinstance(s, dict) else []) for s in raw_sources)
         else:
-            ib_view = f"紧盯 {focus} 边际变化与海外流动性窗口，等待估值与盈利双确认后再放大资本开支预期。"
-            pe_view = f"在 {focus} 领域保持结构性精选，重点跟踪商业化落地（ARR/订单）而非单一叙事估值。"
-            broker_view = f"策略上维持哑铃配置：一端配置 {focus} 业绩兑现方向，一端保留高股息与现金缓冲。"
+            iter_groups = ()
+        for src_name, items in iter_groups:
+            if not isinstance(items, list):
+                continue
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                t = str(it.get("title") or "").strip()
+                if not t or t in seen_titles:
+                    continue
+                if any(k in t for k in inst_kws):
+                    seen_titles.add(t)
+                    if any(w in t for w in ("研报", "报告", "评级", "目标价", "策略")):
+                        kind = "研报"
+                    elif any(w in t for w in ("视频", "直播", "路演")):
+                        kind = "视频/直播"
+                    else:
+                        kind = "新闻/文章"
+                    matched.append({
+                        "title": t,
+                        "url": str(it.get("url") or "").strip(),
+                        "source": str(it.get("source") or src_name or "").strip(),
+                        "kind": kind,
+                    })
+                    if len(matched) >= 6:
+                        break
+            if len(matched) >= 6:
+                break
+
+        if not matched:
+            return (
+                f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
+                f'font-size:11px;line-height:1.5;color:{muted};">'
+                f'<b>投行 / PE-VC / 券商内容汇总：</b>当前抓取批次暂未命中相关新闻报道、视频内容、文章直播或研报条目（不编造占位）。'
+                f'</div>'
+            )
+
+        counts = {}
+        for m in matched:
+            counts[m["kind"]] = counts.get(m["kind"], 0) + 1
+        dist = " · ".join(f"{k} {v} 条" for k, v in counts.items())
+        summary = f"本次从抓取流中命中 {len(matched)} 条投行 / PE-VC / 券商相关真实内容（{dist}），按原题归类如下："
         if tight:
+            top = matched[0]
             return (
                 f'<div style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
                 f'font-size:11px;line-height:1.5;color:{ink};">'
-                f'<b>机构研报视角：</b>投行看估值与融资窗口 · PE/VC 看商业化与壁垒 · 券商看配置与对冲'
+                f'<b>投行 / PE-VC / 券商内容汇总：</b>{_esc(summary)} 首条「{_esc(top["title"])}」'
                 f'</div>'
+            )
+        rows = []
+        for m in matched:
+            t_esc = _esc(m["title"])
+            link = (
+                f'<a href="{_esc(m["url"])}" target="_blank" rel="noopener noreferrer" '
+                f'style="color:{ink};text-decoration:underline;">{t_esc}</a>'
+                if m["url"].startswith(("http://", "https://"))
+                else t_esc
+            )
+            src_txt = f' <span style="color:{muted};">({ _esc(m["source"]) })</span>' if m["source"] else ""
+            rows.append(
+                f'<div style="margin-top:3px;"><b>[{_esc(m["kind"])}]</b> {link}{src_txt}</div>'
             )
         return (
             f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'
-            f'<div style="font-weight:700;margin-bottom:4px;color:{ink};">机构研报视角（投行 · PE/VC 基金 · 券商）</div>'
-            f'<div><b>投行视角：</b>{_esc(ib_view)}</div>'
-            f'<div><b>PE/VC 基金视角：</b>{_esc(pe_view)}</div>'
-            f'<div><b>券商视角：</b>{_esc(broker_view)}</div>'
-            f'</div>'
+            f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">投行 / PE-VC / 券商 · 新闻 / 视频 / 直播 / 研报汇总</div>'
+            f'<div style="color:{muted};margin-bottom:4px;">AI 总结：{_esc(summary)}</div>'
+            + "".join(rows)
+            + f'</div>'
         )
 
     def _policy_card(tight: bool = False) -> str:
