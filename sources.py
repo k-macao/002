@@ -6414,23 +6414,35 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         return f'<div style="margin-top:4px;">{"".join(parts)}</div>'
 
     def _policy_institution_html(tight: bool = False) -> str:
-        """从当日真实抓取的 brief 条目中检索投行 / PE-VC 基金 / 券商相关的
-        新闻报道、视频内容、文章直播与研报内容，并输出 AI 汇总；未命中时诚实说明，不编造。"""
-        inst_kws = (
-            "高盛", "摩根", "大摩", "小摩", "瑞银", "花旗", "美银", "汇丰", "德银", "中金", "中信", "国泰君安",
-            "海通", "华泰", "招商证券", "国信", "浙商", "广发", "申万", "券商", "投行", "研报", "研究报告",
-            "PE", "VC", "风投", "私募", "创投", "基金", "红杉", "高瓴", "软银", "黑石", "桥水", "路演", "直播",
-            "视频", "深度文章", "Goldman", "Morgan", "JPMorgan", "UBS", "Citi", "BlackRock", "Sequoia",
+        """结合 k-macao/007（foreign_institution_weekly.py）机构清单与归类逻辑，
+        从当日真实抓取的 brief 条目中检索投行 / PE-VC 基金 / 券商相关的
+        新闻报道、视频内容、文章直播与研报内容，提取要点并输出 AI 汇总。"""
+        institutions = (
+            ("高盛 Goldman Sachs", ("高盛", "Goldman Sachs", "Goldman"), "宏观/美股策略/AI"),
+            ("摩根士丹利 Morgan Stanley", ("摩根士丹利", "大摩", "Morgan Stanley"), "全球策略/科技/中国股票"),
+            ("摩根大通 JPMorgan", ("摩根大通", "小摩", "JPMorgan", "J.P. Morgan"), "宏观/利率/新兴市场"),
+            ("美银 BofA Securities", ("美银", "BofA", "Bank of America"), "资金流/量化/信用"),
+            ("花旗 Citi Research", ("花旗", "Citi", "Citigroup"), "全球策略/商品/科技"),
+            ("瑞银 UBS", ("瑞银", "UBS"), "财富管理/港股/宏观"),
+            ("德银 Deutsche Bank", ("德银", "Deutsche Bank"), "宏观/信贷/欧洲"),
+            ("汇丰 HSBC", ("汇丰", "HSBC"), "亚太/港股/利率"),
+            ("国内券商", ("中金", "中信", "国泰君安", "海通", "华泰", "招商证券", "国信", "浙商", "广发", "申万", "券商"), "A/H 策略/行业研报"),
+            ("PE/VC 基金", ("PE", "VC", "风投", "私募", "创投", "基金", "红杉", "高瓴", "软银", "黑石", "桥水", "BlackRock", "Sequoia"), "一级/二级资金动向"),
         )
+        generic_kws = ("研报", "研究报告", "目标价", "评级", "路演", "直播", "视频", "深度文章", "投行")
         matched: list[dict] = []
         seen_titles: set[str] = set()
         raw_sources = brief.get("sources") if isinstance(brief, dict) else None
         if isinstance(raw_sources, dict):
             iter_groups = raw_sources.items()
         elif isinstance(raw_sources, list):
-            iter_groups = ((s.get("name", "") if isinstance(s, dict) else "", s.get("items", []) if isinstance(s, dict) else []) for s in raw_sources)
+            iter_groups = (
+                (s.get("name", "") if isinstance(s, dict) else "", s.get("items", []) if isinstance(s, dict) else [])
+                for s in raw_sources
+            )
         else:
             iter_groups = ()
+
         for src_name, items in iter_groups:
             if not isinstance(items, list):
                 continue
@@ -6440,44 +6452,59 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 t = str(it.get("title") or "").strip()
                 if not t or t in seen_titles:
                     continue
-                if any(k in t for k in inst_kws):
-                    seen_titles.add(t)
-                    if any(w in t for w in ("研报", "报告", "评级", "目标价", "策略")):
-                        kind = "研报"
-                    elif any(w in t for w in ("视频", "直播", "路演")):
-                        kind = "视频/直播"
-                    else:
-                        kind = "新闻/文章"
-                    matched.append({
-                        "title": t,
-                        "url": str(it.get("url") or "").strip(),
-                        "source": str(it.get("source") or src_name or "").strip(),
-                        "kind": kind,
-                    })
-                    if len(matched) >= 6:
+                hit_inst = ""
+                hit_focus = ""
+                for inst_name, aliases, focus in institutions:
+                    if any(a in t for a in aliases):
+                        hit_inst = inst_name
+                        hit_focus = focus
                         break
-            if len(matched) >= 6:
+                if not hit_inst and not any(k in t for k in generic_kws):
+                    continue
+                seen_titles.add(t)
+                if any(w in t for w in ("研报", "研究报告", "报告", "评级", "目标价", "策略")):
+                    kind = "研报"
+                elif any(w in t for w in ("视频", "直播", "路演")):
+                    kind = "视频/直播"
+                else:
+                    kind = "新闻/文章"
+                matched.append({
+                    "title": t,
+                    "url": str(it.get("url") or "").strip(),
+                    "source": str(it.get("source") or src_name or "").strip(),
+                    "kind": kind,
+                    "inst": hit_inst or "机构/媒体",
+                    "focus": hit_focus,
+                })
+                if len(matched) >= 8:
+                    break
+            if len(matched) >= 8:
                 break
 
         if not matched:
             return (
                 f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
                 f'font-size:11px;line-height:1.5;color:{muted};">'
-                f'<b>投行 / PE-VC / 券商内容汇总：</b>当前抓取批次暂未命中相关新闻报道、视频内容、文章直播或研报条目（不编造占位）。'
+                f'<b>投行 / PE-VC / 券商 · 内容汇总（参考 007 机构研报口径）：</b>'
+                f'当前抓取批次暂未命中相关新闻报道、视频内容、文章直播或研报条目（不编造占位）。'
                 f'</div>'
             )
 
-        counts = {}
+        kind_counts: dict[str, int] = {}
+        inst_names: list[str] = []
         for m in matched:
-            counts[m["kind"]] = counts.get(m["kind"], 0) + 1
-        dist = " · ".join(f"{k} {v} 条" for k, v in counts.items())
-        summary = f"本次从抓取流中命中 {len(matched)} 条投行 / PE-VC / 券商相关真实内容（{dist}），按原题归类如下："
+            kind_counts[m["kind"]] = kind_counts.get(m["kind"], 0) + 1
+            if m["inst"] not in inst_names and m["inst"] != "机构/媒体":
+                inst_names.append(m["inst"])
+        dist = " · ".join(f"{k} {v} 条" for k, v in kind_counts.items())
+        inst_str = "、".join(inst_names[:4]) if inst_names else "综合机构/媒体"
+        summary = f"命中 {len(matched)} 条真实内容（{dist}），覆盖机构：{inst_str}；按原题提取要点如下："
         if tight:
             top = matched[0]
             return (
                 f'<div style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
                 f'font-size:11px;line-height:1.5;color:{ink};">'
-                f'<b>投行 / PE-VC / 券商内容汇总：</b>{_esc(summary)} 首条「{_esc(top["title"])}」'
+                f'<b>投行 / PE-VC / 券商 · 要点汇总：</b>{_esc(summary)} 首条「{_esc(top["title"])}」'
                 f'</div>'
             )
         rows = []
@@ -6489,14 +6516,19 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 if m["url"].startswith(("http://", "https://"))
                 else t_esc
             )
-            src_txt = f' <span style="color:{muted};">({ _esc(m["source"]) })</span>' if m["source"] else ""
+            meta_parts = [m["inst"]]
+            if m["focus"]:
+                meta_parts.append(m["focus"])
+            if m["source"]:
+                meta_parts.append(m["source"])
+            meta_txt = f' <span style="color:{muted};">({ _esc(" · ".join(meta_parts)) })</span>'
             rows.append(
-                f'<div style="margin-top:3px;"><b>[{_esc(m["kind"])}]</b> {link}{src_txt}</div>'
+                f'<div style="margin-top:3px;"><b>[{_esc(m["kind"])}]</b> {link}{meta_txt}</div>'
             )
         return (
             f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'
-            f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">投行 / PE-VC / 券商 · 新闻 / 视频 / 直播 / 研报汇总</div>'
+            f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">投行 / PE-VC / 券商 · 新闻 / 视频 / 直播 / 研报汇总（对齐 007 口径）</div>'
             f'<div style="color:{muted};margin-bottom:4px;">AI 总结：{_esc(summary)}</div>'
             + "".join(rows)
             + f'</div>'
