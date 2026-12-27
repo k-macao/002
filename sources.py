@@ -6416,10 +6416,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     _REPO_007_CACHE = globals().setdefault("_REPO_007_CACHE", {"at": 0.0, "data": None})
 
     def _fetch_007_research_meta() -> list[dict]:
-        """并发读取 k-macao/007 研报模块最新提交与直达链接，带 15 分钟进程内缓存。"""
+        """并发读取 k-macao/007 研报模块的最新内容要点（docstring 摘要）与直达链接，带 15 分钟进程内缓存。"""
         now_ts = time.time()
         if _REPO_007_CACHE["data"] is not None and (now_ts - _REPO_007_CACHE["at"]) < 900:
             return _REPO_007_CACHE["data"]
+        import ast
+        import base64
         import concurrent.futures
         import urllib.request
         targets = (
@@ -6429,22 +6431,41 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         )
         headers = {"User-Agent": "002-brief-bot/1.0", "Accept": "application/vnd.github+json"}
 
+        def _extract_highlight(src_text: str) -> str:
+            try:
+                tree = ast.parse(src_text)
+                doc = (ast.get_docstring(tree) or "").strip()
+            except Exception:
+                doc = ""
+            if not doc:
+                return ""
+            lines = []
+            for ln in doc.splitlines():
+                s = ln.strip().lstrip("·-•").strip()
+                if not s or s.startswith(("用法", "python ", "模板名", "----", "====")):
+                    continue
+                if any(s.startswith(p) for p in ("新增栏目：", "基于 ", "设计")):
+                    lines.append(s)
+                elif len(lines) < 2 and len(s) >= 10:
+                    lines.append(s)
+                if len("；".join(lines)) >= 90:
+                    break
+            return "；".join(lines)[:120]
+
         def _one(item: tuple[str, str]) -> dict:
             fname, label = item
-            api = f"https://api.github.com/repos/k-macao/007/commits?path={fname}&per_page=1"
+            api = f"https://api.github.com/repos/k-macao/007/contents/{fname}"
             blob_url = f"https://github.com/k-macao/007/blob/main/{fname}"
             try:
                 req = urllib.request.Request(api, headers=headers)
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    arr = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
-                if isinstance(arr, list) and arr:
-                    c = arr[0].get("commit") or {}
-                    msg = str(c.get("message") or "").splitlines()[0].strip()
-                    dt = str((c.get("committer") or {}).get("date") or "")[:10]
-                    return {"file": fname, "label": label, "date": dt, "msg": msg, "url": blob_url}
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    obj = json.loads(resp.read(262_144).decode("utf-8", errors="replace"))
+                raw_b64 = obj.get("content") or ""
+                src_text = base64.b64decode(raw_b64).decode("utf-8", errors="replace") if raw_b64 else ""
+                highlight = _extract_highlight(src_text) or "已连接模块正文"
+                return {"file": fname, "label": label, "date": "main", "msg": highlight, "url": blob_url}
             except Exception:
-                pass
-            return {"file": fname, "label": label, "date": "", "msg": "待实时拉取", "url": blob_url}
+                return {"file": fname, "label": label, "date": "", "msg": "待实时拉取", "url": blob_url}
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
             out = list(ex.map(_one, targets))
@@ -6528,8 +6549,11 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f' <span style="color:{muted};">({ _esc(r["date"] or "main") } · { _esc(r["msg"][:60]) })</span></div>'
             for r in repo_meta
         )
-        policy_dims = [d.get("name", "") for d in (policy.get("dimensions") or []) if d.get("name")][:3]
-        policy_focus = " / ".join(policy_dims) if policy_dims else "宏观与产业政策"
+        policy_dims = [
+            str(t[0]) for t in (policy.get("top_themes") or [])
+            if isinstance(t, (list, tuple)) and t and t[0]
+        ][:3]
+        policy_focus = " / ".join(policy_dims) if policy_dims else "暂无显著政策主题"
         policy_stance = policy.get("stance") or "中性"
         digest = (
             f"结合当前政策主线（{_esc(policy_focus)}，取向：{_esc(policy_stance)}）与 "
