@@ -6413,6 +6413,40 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             return ""
         return f'<div style="margin-top:4px;">{"".join(parts)}</div>'
 
+    def _policy_institution_html(tight: bool = False) -> str:
+        """投资机构（投行 / PEVC 基金 / 券商）研报视角解读（基于当日 policy 维度与取向动态生成）。"""
+        stance = policy.get("stance") or "中性"
+        top_dims = [d.get("name", "") for d in (policy.get("dimensions") or []) if d.get("name")][:3]
+        focus = " / ".join(top_dims) if top_dims else "宏观与产业政策"
+        if "鸽" in stance or "利好" in stance or "偏多" in stance:
+            ib_view = f"聚焦 {focus} 带来的估值修复与跨市场并购/再融资窗口改善，关注港股与中概核心资产定价锚。"
+            pe_view = f"围绕 {focus} 加速布局政策顺风的硬科技与AI应用标的，偏好现金流改善、退出路径清晰的中后期项目。"
+            broker_view = f"建议沿 {focus} 主线增配高弹性科技龙头与盈利触底板块，同步用高股息红利对冲外围利率波动。"
+        elif "鹰" in stance or "利空" in stance or "偏空" in stance:
+            ib_view = f"{focus} 偏紧环境下优先评估跨境估值折价与汇率/融资成本风险，关注防御性现金流资产。"
+            pe_view = f"控制 {focus} 相关赛道一级估值倍数，向具自主可控与国产替代壁垒的确定性资产集中。"
+            broker_view = f"短期建议均衡防御，降低对利率敏感资产暴露，围绕 {focus} 跟踪政策底与盈利拐点信号。"
+        else:
+            ib_view = f"紧盯 {focus} 边际变化与海外流动性窗口，等待估值与盈利双确认后再放大资本开支预期。"
+            pe_view = f"在 {focus} 领域保持结构性精选，重点跟踪商业化落地（ARR/订单）而非单一叙事估值。"
+            broker_view = f"策略上维持哑铃配置：一端配置 {focus} 业绩兑现方向，一端保留高股息与现金缓冲。"
+        if tight:
+            return (
+                f'<div style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
+                f'font-size:11px;line-height:1.5;color:{ink};">'
+                f'<b>机构研报视角：</b>投行看估值与融资窗口 · PE/VC 看商业化与壁垒 · 券商看配置与对冲'
+                f'</div>'
+            )
+        return (
+            f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
+            f'font-size:11px;line-height:1.55;color:{ink};">'
+            f'<div style="font-weight:700;margin-bottom:4px;color:{ink};">机构研报视角（投行 · PE/VC 基金 · 券商）</div>'
+            f'<div><b>投行视角：</b>{_esc(ib_view)}</div>'
+            f'<div><b>PE/VC 基金视角：</b>{_esc(pe_view)}</div>'
+            f'<div><b>券商视角：</b>{_esc(broker_view)}</div>'
+            f'</div>'
+        )
+
     def _policy_card(tight: bool = False) -> str:
         """``tight``：容量吃紧的收敛档位，只留表头 + 官方口径 + 热度第一，卡片本身不被整段砍掉。"""
         if not tight:
@@ -6431,9 +6465,10 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<span class="sub">{policy["mentions"]} 条政策提及 · {policy["sources_hit"]} 个数据源</span></div>'
             f'<div class="txt">{_hl_policy(policy["headline"])}</div>'
             f'{_policy_extra_html(tight)}'
+            f'{_policy_institution_html(tight)}'
             f'<table class="tbl-sub">{"".join(rows)}</table>'
             f'<div class="ftr">政策取向由鹰派 / 鸽派词库判定（否定表述自动反转，如「不再那么鸽派」计为鹰派）· '
-            f'与「AI 每日总结」「AI 板块机会」共用同一批抓取标题</div></div>'
+            f'含投行 / PE-VC 基金 / 券商研报视角框架解读 · 与「AI 每日总结」「AI 板块机会」共用同一批抓取标题</div></div>'
         )
 
     policy_card = _policy_card()
