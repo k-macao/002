@@ -6134,6 +6134,9 @@ _INDIE_RADAR_CACHE: dict = {"at": 0.0, "key": "", "payload": None}
 # 「AI 独立开发雷达」开关：默认开；测试 / 离线环境设 INDIE_RADAR=0 即整段跳过（不联网、不占篇幅）。
 INDIE_RADAR_ENABLED = os.environ.get("INDIE_RADAR", "1").strip().lower() not in (
     "0", "false", "off", "no")
+# 「挖掘机技术哪家强？」开关：默认开；测试 / 离线环境设 HK_RADAR=0 即整段跳过。
+HK_RADAR_ENABLED = os.environ.get("HK_RADAR", "1").strip().lower() not in (
+    "0", "false", "off", "no")
 
 
 def build_html(
@@ -7176,6 +7179,53 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             return section[:-6] + lines + "</div>"
         return section + lines
 
+    def _render_hk_radar(level: int = 2) -> str:
+        """「挖掘机技术哪家强？」推送卡片：每次新鲜出炉挖掘 7 个港股标的（含指数）。
+
+        ``level=2`` 展示全部 7 个标的与催化/风险；``level=1`` 展示全部 7 个标的简版；
+        ``level=0`` 只留栏目标题与一句话结论。
+        """
+        if not HK_RADAR_ENABLED:
+            return ""
+        try:
+            import hk_radar as _hk_radar
+            rep = _hk_radar.discover_fresh(force=True)
+        except Exception:
+            return ""
+        if not isinstance(rep, dict) or not rep.get("targets"):
+            return ""
+        targets = rep["targets"]
+        headline = _esc(rep.get("headline") or "")
+        col = _esc(rep.get("column") or "挖掘机技术哪家强？")
+        as_of = _esc(rep.get("as_of") or "")
+        rows = []
+        if level >= 1:
+            for t in targets:
+                badge = "指数" if t.get("kind") == "index" else "个股"
+                line = (
+                    f'<div style="padding:6px 0;border-top:1px dashed {rule};font-size:12px;line-height:1.5;">'
+                    f'<b>{t.get("rank")}. {_esc(t.get("name"))}</b> '
+                    f'<span style="color:{muted};font-size:11px;">{_esc(t.get("code"))} · {badge} · {_esc(t.get("price_ref"))}</span>'
+                )
+                if level >= 2:
+                    line += (
+                        f'<div style="color:{ink};margin-top:2px;">{_esc(t.get("thesis"))}</div>'
+                        f'<div style="color:{muted};font-size:11px;">催化：{_esc(t.get("catalyst"))}</div>'
+                    )
+                line += '</div>'
+                rows.append(line)
+        return (
+            f'<div style="margin:10px 0 0;padding:12px 14px;background:{panel};border:1px solid {rule};border-radius:10px;">'
+            f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
+            f'<b style="font-size:14px;color:{ink};">{col}</b>'
+            f'<span style="font-size:11px;color:{muted};">{as_of} · 7 个标的（含指数）</span>'
+            f'</div>'
+            f'<div style="font-size:12px;color:{ink};line-height:1.5;margin-bottom:4px;">{headline}</div>'
+            + "".join(rows)
+            + f'<div style="margin-top:6px;font-size:10px;color:{muted};">{_esc(rep.get("disclaimer") or "")}</div>'
+            + '</div>'
+        )
+
     def _render_indie_radar(level: int = 2) -> str:
         """「AI 独立开发雷达」卡片：7 模块精选 + 今日心法。
 
@@ -7447,6 +7497,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + policy_deep_cards
             + opportunities_card
             + _render_indie_radar(deep_level)
+            + _render_hk_radar(deep_level)
             + _render_big_v(deep_level)
             + _indicator_lab_card(deep_level, indicator)
             + _news_card(per_source)
