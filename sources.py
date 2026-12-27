@@ -6515,12 +6515,21 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f' <span style="color:{muted};">({ _esc(r["date"] or "main") } · { _esc(r["msg"][:60]) })</span></div>'
             for r in repo_meta
         )
+        policy_dims = [d.get("name", "") for d in (policy.get("dimensions") or []) if d.get("name")][:3]
+        policy_focus = " / ".join(policy_dims) if policy_dims else "宏观与产业政策"
+        policy_stance = policy.get("stance") or "中性"
+        digest = (
+            f"结合当前政策主线（{_esc(policy_focus)}，取向：{_esc(policy_stance)}）与 "
+            f"k-macao/007 三大研报模块（国外投行周报、香港 12 家券商动态、九章深度个股投研）："
+            f"当前抓取批次{'命中 ' + str(len(matched)) + ' 条机构相关真实条目' if matched else '暂未命中机构原题条目'}，"
+            f"建议重点跟踪 007 模块对美债利率、AI 算力/半导体及港股科技龙头的最新评级与预期差变化。"
+        )
         if not matched:
             return (
                 f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
-                f'font-size:11px;line-height:1.5;color:{ink};">'
+                f'font-size:11px;line-height:1.55;color:{ink};">'
                 f'<div style="font-weight:700;margin-bottom:3px;">投行 / PE-VC / 券商 · 内容汇总（已直连 k-macao/007 研报模块）</div>'
-                f'<div style="color:{muted};margin-bottom:4px;">当前 brief 抓取批次暂未命中相关研报/视频/直播条目，已附上 007 仓库最新研报模块直达入口：</div>'
+                f'<div style="margin-bottom:4px;"><b>内容总结概括：</b>{digest}</div>'
                 + repo_rows
                 + f'</div>'
             )
@@ -6564,6 +6573,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'
             f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">投行 / PE-VC / 券商 · 新闻 / 视频 / 直播 / 研报汇总（直连 k-macao/007）</div>'
+            f'<div style="color:{muted};margin-bottom:4px;"><b>内容总结概括：</b>{digest}</div>'
             f'<div style="color:{muted};margin-bottom:4px;">AI 总结：{_esc(summary)}</div>'
             + "".join(rows)
             + f'<div style="margin-top:6px;padding-top:4px;border-top:1px dashed {rule};">'
