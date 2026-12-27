@@ -6413,10 +6413,36 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             return ""
         return f'<div style="margin-top:4px;">{"".join(parts)}</div>'
 
+    def _fetch_007_research_meta() -> list[dict]:
+        """调用 GitHub API 读取 k-macao/007 仓库中研报模块的最新提交与直达链接。"""
+        import urllib.request
+        targets = (
+            ("foreign_institution_weekly.py", "国外投行一周研报"),
+            ("hk_brokers.py", "香港 12 家券商动态与研报"),
+            ("equity_research_column.py", "机构级个股投研九章深度"),
+        )
+        out: list[dict] = []
+        headers = {"User-Agent": "002-brief-bot/1.0", "Accept": "application/vnd.github+json"}
+        for fname, label in targets:
+            api = f"https://api.github.com/repos/k-macao/007/commits?path={fname}&per_page=1"
+            blob_url = f"https://github.com/k-macao/007/blob/main/{fname}"
+            try:
+                req = urllib.request.Request(api, headers=headers)
+                with urllib.request.urlopen(req, timeout=6) as resp:
+                    arr = json.loads(resp.read(65536).decode("utf-8", errors="replace"))
+                if isinstance(arr, list) and arr:
+                    c = arr[0].get("commit") or {}
+                    msg = str(c.get("message") or "").splitlines()[0].strip()
+                    dt = str((c.get("committer") or {}).get("date") or "")[:10]
+                    out.append({"file": fname, "label": label, "date": dt, "msg": msg, "url": blob_url})
+            except Exception:
+                out.append({"file": fname, "label": label, "date": "", "msg": "待实时拉取", "url": blob_url})
+        return out
+
     def _policy_institution_html(tight: bool = False) -> str:
-        """结合 k-macao/007（foreign_institution_weekly.py）机构清单与归类逻辑，
-        从当日真实抓取的 brief 条目中检索投行 / PE-VC 基金 / 券商相关的
-        新闻报道、视频内容、文章直播与研报内容，提取要点并输出 AI 汇总。"""
+        """结合 k-macao/007（foreign_institution_weekly.py / hk_brokers.py / equity_research_column.py）
+        调用 007 仓库研报模块最新状态，并从当日真实抓取的 brief 条目中检索投行 / PE-VC 基金 / 券商
+        相关新闻报道、视频内容、文章直播与研报内容。"""
         institutions = (
             ("高盛 Goldman Sachs", ("高盛", "Goldman Sachs", "Goldman"), "宏观/美股策略/AI"),
             ("摩根士丹利 Morgan Stanley", ("摩根士丹利", "大摩", "Morgan Stanley"), "全球策略/科技/中国股票"),
@@ -6481,13 +6507,22 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             if len(matched) >= 8:
                 break
 
+        repo_meta = _fetch_007_research_meta()
+        repo_rows = "".join(
+            f'<div style="margin-top:2px;"><b>[007研报模块]</b> '
+            f'<a href="{_esc(r["url"])}" target="_blank" rel="noopener noreferrer" '
+            f'style="color:{ink};text-decoration:underline;">{_esc(r["label"])}</a>'
+            f' <span style="color:{muted};">({ _esc(r["date"] or "main") } · { _esc(r["msg"][:60]) })</span></div>'
+            for r in repo_meta
+        )
         if not matched:
             return (
                 f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
-                f'font-size:11px;line-height:1.5;color:{muted};">'
-                f'<b>投行 / PE-VC / 券商 · 内容汇总（参考 007 机构研报口径）：</b>'
-                f'当前抓取批次暂未命中相关新闻报道、视频内容、文章直播或研报条目（不编造占位）。'
-                f'</div>'
+                f'font-size:11px;line-height:1.5;color:{ink};">'
+                f'<div style="font-weight:700;margin-bottom:3px;">投行 / PE-VC / 券商 · 内容汇总（已直连 k-macao/007 研报模块）</div>'
+                f'<div style="color:{muted};margin-bottom:4px;">当前 brief 抓取批次暂未命中相关研报/视频/直播条目，已附上 007 仓库最新研报模块直达入口：</div>'
+                + repo_rows
+                + f'</div>'
             )
 
         kind_counts: dict[str, int] = {}
@@ -6528,10 +6563,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         return (
             f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'
-            f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">投行 / PE-VC / 券商 · 新闻 / 视频 / 直播 / 研报汇总（对齐 007 口径）</div>'
+            f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">投行 / PE-VC / 券商 · 新闻 / 视频 / 直播 / 研报汇总（直连 k-macao/007）</div>'
             f'<div style="color:{muted};margin-bottom:4px;">AI 总结：{_esc(summary)}</div>'
             + "".join(rows)
-            + f'</div>'
+            + f'<div style="margin-top:6px;padding-top:4px;border-top:1px dashed {rule};">'
+            + repo_rows
+            + f'</div></div>'
         )
 
     def _policy_card(tight: bool = False) -> str:
