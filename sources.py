@@ -6416,10 +6416,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     _REPO_007_CACHE = globals().setdefault("_REPO_007_CACHE", {"at": 0.0, "data": None})
 
     def _fetch_007_research_meta() -> list[dict]:
-        """并发读取 k-macao/007 研报模块的最新内容要点（docstring 摘要）与直达链接，带 15 分钟进程内缓存。"""
-        now_ts = time.time()
-        if _REPO_007_CACHE["data"] is not None and (now_ts - _REPO_007_CACHE["at"]) < 900:
-            return _REPO_007_CACHE["data"]
+        """直接实时读取 k-macao/007 研报模块的最新风险点内容与直达链接。"""
         import ast
         import base64
         import concurrent.futures
@@ -6430,6 +6427,28 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             ("equity_research_column.py", "机构级个股投研九章深度"),
         )
         headers = {"User-Agent": "002-brief-bot/1.0", "Accept": "application/vnd.github+json"}
+
+        def _extract_risk_points(src_text: str) -> list[str]:
+            risks: list[str] = []
+            seen: set[str] = set()
+            for raw_ln in src_text.splitlines():
+                s = raw_ln.strip()
+                if not s or s.startswith(("#!", "import ", "from ", "def ", "class ")):
+                    continue
+                if not any(k in s for k in ("风险", "最大风险", "反方论证", "Pre-mortem", "事前风险")):
+                    continue
+                cleaned = s.strip('"\' ,;()[]')
+                cleaned = cleaned.replace("f\"", "").replace("f'", "").replace("> - ", "").replace("### ", "")
+                cleaned = cleaned.lstrip("-•*0123456789. ").strip()
+                if len(cleaned) < 8 or len(cleaned) > 120:
+                    continue
+                if cleaned in seen:
+                    continue
+                seen.add(cleaned)
+                risks.append(cleaned)
+                if len(risks) >= 3:
+                    break
+            return risks
 
         def _extract_highlight(src_text: str) -> str:
             try:
@@ -6462,15 +6481,14 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                     obj = json.loads(resp.read(262_144).decode("utf-8", errors="replace"))
                 raw_b64 = obj.get("content") or ""
                 src_text = base64.b64decode(raw_b64).decode("utf-8", errors="replace") if raw_b64 else ""
-                highlight = _extract_highlight(src_text) or "已连接模块正文"
-                return {"file": fname, "label": label, "date": "main", "msg": highlight, "url": blob_url}
+                risks = _extract_risk_points(src_text)
+                highlight = "；".join(risks) if risks else (_extract_highlight(src_text) or "已连接模块正文")
+                return {"file": fname, "label": label, "date": "main", "msg": highlight, "risks": risks, "url": blob_url}
             except Exception:
-                return {"file": fname, "label": label, "date": "", "msg": "待实时拉取", "url": blob_url}
+                return {"file": fname, "label": label, "date": "", "msg": "待实时拉取", "risks": [], "url": blob_url}
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
             out = list(ex.map(_one, targets))
-        _REPO_007_CACHE["at"] = now_ts
-        _REPO_007_CACHE["data"] = out
         return out
 
     def _policy_institution_html(tight: bool = False) -> str:
@@ -6553,20 +6571,36 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         ][:3]
         policy_focus = " / ".join(policy_dims) if policy_dims else "暂无显著政策主题"
         policy_stance = policy.get("stance") or "中性"
-        digest = (
-            f"结合当前政策主线（{_esc(policy_focus)}，取向：{_esc(policy_stance)}）与 "
-            f"k-macao/007 三大研报模块（国外投行周报、香港 12 家券商动态、九章深度个股投研）："
-            f"当前抓取批次{'命中 ' + str(len(matched)) + ' 条机构相关真实条目' if matched else '暂未命中机构原题条目'}，"
-            f"建议重点跟踪 007 模块对美债利率、AI 算力/半导体及港股科技龙头的最新评级与预期差变化。"
-        )
+        repo_risks = [
+            (r["label"], pt, r["url"])
+            for r in repo_meta
+            for pt in (r.get("risks") or [])
+        ]
+        if repo_risks:
+            ai_risk_html = "".join(
+                f'<div style="margin-top:2px;">• <span style="color:{ink};">{_esc(pt)}</span>'
+                f' <span style="color:{muted};">(<a href="{_esc(url)}" target="_blank" rel="noopener noreferrer" '
+                f'style="color:{muted};text-decoration:underline;">k-macao/007 · {_esc(lbl)}</a>)</span></div>'
+                for lbl, pt, url in repo_risks[:6]
+            )
+            digest = f"已直连 k-macao/007 最新研报模块，提取 {len(repo_risks)} 条风险点内容："
+        else:
+            ai_risk_html = (
+                f'<div style="margin-top:2px;color:{muted};">'
+                f'• 当前暂未从 k-macao/007 拉取到风险点条目，请检查网络或仓库访问权限。'
+                f'</div>'
+            )
+            digest = "直连 k-macao/007 研报模块风险点："
         if not matched:
             return (
                 f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
                 f'font-size:11px;line-height:1.55;color:{ink};">'
-                f'<div style="font-weight:700;margin-bottom:3px;">投行 / PE-VC / 券商 · 内容汇总（已直连 k-macao/007 研报模块）</div>'
-                f'<div style="margin-bottom:4px;"><b>内容总结概括：</b>{digest}</div>'
+                f'<div style="font-weight:700;margin-bottom:3px;">研报 ai 分析</div>'
+                f'<div style="margin-bottom:4px;"><b>AI 风险点：</b>{digest}</div>'
+                + ai_risk_html
+                + f'<div style="margin-top:6px;padding-top:4px;border-top:1px dashed {rule};">'
                 + repo_rows
-                + f'</div>'
+                + f'</div></div>'
             )
 
         kind_counts: dict[str, int] = {}
@@ -6607,9 +6641,10 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         return (
             f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'
-            f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">投行 / PE-VC / 券商 · 新闻 / 视频 / 直播 / 研报汇总（直连 k-macao/007）</div>'
-            f'<div style="color:{muted};margin-bottom:4px;"><b>内容总结概括：</b>{digest}</div>'
-            f'<div style="color:{muted};margin-bottom:4px;">AI 总结：{_esc(summary)}</div>'
+            f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">研报 ai 分析</div>'
+            f'<div style="color:{muted};margin-bottom:4px;"><b>AI 风险点：</b>{digest}</div>'
+            + ai_risk_html
+            + f'<div style="color:{muted};margin:4px 0;">AI 总结：{_esc(summary)}</div>'
             + "".join(rows)
             + f'<div style="margin-top:6px;padding-top:4px;border-top:1px dashed {rule};">'
             + repo_rows
