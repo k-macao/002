@@ -6612,76 +6612,33 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                         break
                 if len(live_risk_hits) >= 5:
                     break
-        digest = "研报 AI 风险点提示（基于本次最新抓取动态）："
+        digest = "AI 风险点"
         if live_risk_hits:
             ai_risk_html = "".join(
-                f'<div style="margin-top:2px;">• <span style="color:{ink};">{_esc(pt)}</span></div>'
+                f'<div style="margin-top:3px;">• <span style="color:{ink};">{_esc(pt)}</span></div>'
                 for pt in live_risk_hits[:5]
             )
         else:
             ai_risk_html = (
-                f'<div style="margin-top:2px;color:{muted};">'
-                f'• 本次最新抓取样本（{len(matched)} 条机构动态）暂未触发下调/减持/风险预警关键词；政策主线：{_esc(policy_focus)}（{_esc(policy_stance)}）。'
+                f'<div style="margin-top:3px;color:{muted};">'
+                f'• 本次最新抓取暂未触发风险预警关键词（政策主线：{_esc(policy_focus)} / {_esc(policy_stance)}）。'
                 f'</div>'
             )
-        if not matched:
-            return (
-                f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
-                f'font-size:11px;line-height:1.55;color:{ink};">'
-                f'<div style="font-weight:700;margin-bottom:3px;">研报 ai 分析</div>'
-                f'<div style="margin-bottom:4px;"><b>AI 风险点：</b>{digest}</div>'
-                + ai_risk_html
-                + f'<div style="margin-top:6px;padding-top:4px;border-top:1px dashed {rule};">'
-                + repo_rows
-                + f'</div></div>'
-            )
-
-        kind_counts: dict[str, int] = {}
-        inst_names: list[str] = []
-        for m in matched:
-            kind_counts[m["kind"]] = kind_counts.get(m["kind"], 0) + 1
-            if m["inst"] not in inst_names and m["inst"] != "机构/媒体":
-                inst_names.append(m["inst"])
-        dist = " · ".join(f"{k} {v} 条" for k, v in kind_counts.items())
-        inst_str = "、".join(inst_names[:4]) if inst_names else "综合机构/媒体"
-        summary = f"命中 {len(matched)} 条真实内容（{dist}），覆盖机构：{inst_str}；按原题提取要点如下："
         if tight:
-            top = matched[0]
+            first_pt = live_risk_hits[0] if live_risk_hits else f"暂无显著风险预警（{_esc(policy_focus)}）"
             return (
                 f'<div style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
                 f'font-size:11px;line-height:1.5;color:{ink};">'
-                f'<b>投行 / PE-VC / 券商 · 要点汇总：</b>{_esc(summary)} 首条「{_esc(top["title"])}」'
+                f'<b>研报 ai 分析 · {digest}：</b>{_esc(first_pt)}'
                 f'</div>'
-            )
-        rows = []
-        for m in matched:
-            t_esc = _esc(m["title"])
-            link = (
-                f'<a href="{_esc(m["url"])}" target="_blank" rel="noopener noreferrer" '
-                f'style="color:{ink};text-decoration:underline;">{t_esc}</a>'
-                if m["url"].startswith(("http://", "https://"))
-                else t_esc
-            )
-            meta_parts = [m["inst"]]
-            if m["focus"]:
-                meta_parts.append(m["focus"])
-            if m["source"]:
-                meta_parts.append(m["source"])
-            meta_txt = f' <span style="color:{muted};">({ _esc(" · ".join(meta_parts)) })</span>'
-            rows.append(
-                f'<div style="margin-top:3px;"><b>[{_esc(m["kind"])}]</b> {link}{meta_txt}</div>'
             )
         return (
             f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'
-            f'<div style="font-weight:700;margin-bottom:3px;color:{ink};">研报 ai 分析</div>'
-            f'<div style="color:{muted};margin-bottom:4px;"><b>AI 风险点：</b>{digest}</div>'
+            f'<div style="font-weight:700;margin-bottom:4px;color:{ink};">研报 ai 分析</div>'
+            f'<div style="font-weight:600;color:{ink};margin-bottom:2px;">{digest}</div>'
             + ai_risk_html
-            + f'<div style="color:{muted};margin:4px 0;">AI 总结：{_esc(summary)}</div>'
-            + "".join(rows)
-            + f'<div style="margin-top:6px;padding-top:4px;border-top:1px dashed {rule};">'
-            + repo_rows
-            + f'</div></div>'
+            + f'</div>'
         )
 
     def _policy_card(tight: bool = False) -> str:
