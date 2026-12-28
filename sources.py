@@ -6589,24 +6589,41 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         ][:3]
         policy_focus = " / ".join(policy_dims) if policy_dims else "暂无显著政策主题"
         policy_stance = policy.get("stance") or "中性"
-        repo_risks = [
-            pt
-            for r in repo_meta
-            for pt in (r.get("risks") or [])
-        ]
-        if repo_risks:
+        # 使用 k-macao/007 foreign_institution_weekly.py 的实时规则，直接基于本次抓取的最新真实条目生成风险点（无链接、非静态模板）
+        _risk_re = re.compile(r"下调|减持|卖出|中性|谨慎|风险|承压|回调|下跌|暴跌|亏损|管制|制裁|监管|利空|分歧|抛售|泡沫|不确定|波动|收紧|加息|高估|破位|流出|underweight|sell|neutral|downgrade", re.I)
+        live_risk_hits: list[str] = []
+        for m in matched:
+            if _risk_re.search(m["title"]):
+                live_risk_hits.append(f"[{m['inst']}] {m['title']}")
+        # 若机构原题未命中，则从全量最新 brief 条目中实时补充风险点
+        if not live_risk_hits:
+            for src_name, items in iter_groups:
+                if not isinstance(items, list):
+                    continue
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    t = str(it.get("title") or "").strip()
+                    if not t or not _risk_re.search(t):
+                        continue
+                    src_lbl = str(it.get("source") or src_name or "快讯").strip()
+                    live_risk_hits.append(f"[{src_lbl}] {t}")
+                    if len(live_risk_hits) >= 5:
+                        break
+                if len(live_risk_hits) >= 5:
+                    break
+        digest = "研报 AI 风险点提示（基于本次最新抓取动态）："
+        if live_risk_hits:
             ai_risk_html = "".join(
                 f'<div style="margin-top:2px;">• <span style="color:{ink};">{_esc(pt)}</span></div>'
-                for pt in repo_risks[:6]
+                for pt in live_risk_hits[:5]
             )
-            digest = "研报 AI 风险点提示："
         else:
             ai_risk_html = (
                 f'<div style="margin-top:2px;color:{muted};">'
-                f'• 当前暂未从 k-macao/007 拉取到「研报 AI 风险点提示」原文内容。'
+                f'• 本次最新抓取样本（{len(matched)} 条机构动态）暂未触发下调/减持/风险预警关键词；政策主线：{_esc(policy_focus)}（{_esc(policy_stance)}）。'
                 f'</div>'
             )
-            digest = "研报 AI 风险点提示："
         if not matched:
             return (
                 f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
