@@ -6543,10 +6543,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
 
         repo_meta = _fetch_007_research_meta()
         repo_rows = "".join(
-            f'<div style="margin-top:2px;"><b>[007研报模块]</b> '
-            f'<a href="{_esc(r["url"])}" target="_blank" rel="noopener noreferrer" '
-            f'style="color:{ink};text-decoration:underline;">{_esc(r["label"])}</a>'
-            f' <span style="color:{muted};">({ _esc(r["date"] or "main") } · { _esc(r["msg"][:60]) })</span></div>'
+            f'<div style="margin-top:3px;"><b>[{_esc(r["label"])}]</b> '
+            f'<span style="color:{ink};">{_esc(r["msg"])}</span></div>'
             for r in repo_meta
         )
         policy_dims = [
@@ -7738,6 +7736,13 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     return _hide_meta_text(_mark_numeric_hl(out))
 
 if __name__ == "__main__":
+    print(f"开始抓取 {len(SOURCES)} 个数据源…")
+    data = collect_all()
+    for name, items in data.items():
+        print(f"  ✓ {name}: {len(items)} 条")
+    print()
+    print(build_html(data)[:600])
+
     print(f"开始抓取 {len(SOURCES)} 个数据源…")
     data = collect_all()
     for name, items in data.items():
