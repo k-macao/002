@@ -6429,6 +6429,24 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         headers = {"User-Agent": "002-brief-bot/1.0", "Accept": "application/vnd.github+json"}
 
         def _extract_risk_points(src_text: str) -> list[str]:
+            # 优先精确提取「研报 AI 风险点提示」段落的原文内容（不含链接与代码语法）
+            section_lines: list[str] = []
+            in_section = False
+            for raw_ln in src_text.splitlines():
+                s = raw_ln.strip()
+                if "研报 AI 风险点提示" in s and "risk_lines" in s:
+                    in_section = True
+                    continue
+                if in_section:
+                    if s.startswith("table_lines ="):
+                        break
+                    if s.startswith(('"', "'", "f\"", "f'")) and not s.startswith('"-'):
+                        cleaned = s.strip('"\' ,;()[]')
+                        cleaned = cleaned.replace("f\"", "").replace("f'", "")
+                        if len(cleaned) >= 10 and "{" not in cleaned:
+                            section_lines.append(cleaned)
+            if section_lines:
+                return section_lines[:4]
             risks: list[str] = []
             seen: set[str] = set()
             for raw_ln in src_text.splitlines():
@@ -6572,25 +6590,23 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         policy_focus = " / ".join(policy_dims) if policy_dims else "暂无显著政策主题"
         policy_stance = policy.get("stance") or "中性"
         repo_risks = [
-            (r["label"], pt, r["url"])
+            pt
             for r in repo_meta
             for pt in (r.get("risks") or [])
         ]
         if repo_risks:
             ai_risk_html = "".join(
-                f'<div style="margin-top:2px;">• <span style="color:{ink};">{_esc(pt)}</span>'
-                f' <span style="color:{muted};">(<a href="{_esc(url)}" target="_blank" rel="noopener noreferrer" '
-                f'style="color:{muted};text-decoration:underline;">k-macao/007 · {_esc(lbl)}</a>)</span></div>'
-                for lbl, pt, url in repo_risks[:6]
+                f'<div style="margin-top:2px;">• <span style="color:{ink};">{_esc(pt)}</span></div>'
+                for pt in repo_risks[:6]
             )
-            digest = f"已直连 k-macao/007 最新研报模块，提取 {len(repo_risks)} 条风险点内容："
+            digest = "研报 AI 风险点提示："
         else:
             ai_risk_html = (
                 f'<div style="margin-top:2px;color:{muted};">'
-                f'• 当前暂未从 k-macao/007 拉取到风险点条目，请检查网络或仓库访问权限。'
+                f'• 当前暂未从 k-macao/007 拉取到「研报 AI 风险点提示」原文内容。'
                 f'</div>'
             )
-            digest = "直连 k-macao/007 研报模块风险点："
+            digest = "研报 AI 风险点提示："
         if not matched:
             return (
                 f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
