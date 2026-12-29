@@ -456,9 +456,9 @@ class PerGroupCacheAndSupervisorTest(unittest.TestCase):
         os.environ[m.TOKEN_ENV] = "t" * 32
         m.overview()
         before = self._tool_calls(fake)
-        # 回拨 ah_vp 组缓存过期（12h TTL），单次组仍新鲜
+        # 回拨 ah_vp 组缓存过期（1h TTL），单次组仍新鲜
         at, value = m._GROUP_CACHE["ah_vp"]
-        m._GROUP_CACHE["ah_vp"] = (at - 43201.0, value)
+        m._GROUP_CACHE["ah_vp"] = (at - 3601.0, value)
         report = m.overview()
         self.assertTrue(report["ok"])
         self.assertEqual(self._tool_calls(fake), before + 60)  # 仅日K

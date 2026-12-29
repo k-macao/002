@@ -178,7 +178,7 @@ SPECS: tuple[ToolSpec, ...] = (
         args={"num": "140", "fq_type": "qfq"},
         parser="ah_vp", card="ah", label="A+H 量价",
         fetch_order=80, card_order=10, level=0, multi=True,
-        group_ttl=43200.0,                    # 日K约 12h 收敛（按组 TTL）
+        group_ttl=3600.0,                    # 日K缓存 TTL 缩短至 1h，避免 as_of 滞后
         templates={"side_row": "{name}·{side}", "bit": "{gran} {pct}"},
         metrics={
             "pct": _m("pct", "涨跌幅", "signed", "%", 2),
