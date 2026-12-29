@@ -55,7 +55,8 @@ USFLOW_SYMBOL_ENV = "SINA_USFLOW_SYMBOL"      # 美股资金标的（默认 AAPL
 SOURCE = "新浪财经MCP"
 TIMEOUT = 20.0
 MAX_RETRY = 2
-CACHE_TTL = 300.0
+CACHE_TTL = 300.0                               # 组级默认 TTL（单次工具组）
+REPORT_TTL = 60.0                              # 报告级缓存 TTL（降低，避免 pulled_at 滞后）
 TOP_N = 5                                      # 热榜类展示条数
 AH_TOP_N = 30                                  # A+H 全量对数；按 ah_pairs.PAIRS 顺序
 KLINE_NUM = "140"                              # 日K根数：约两季度（探针实测满额返回）
@@ -63,7 +64,7 @@ KLINE_TOOL = "globalStockKlineDaily"
 AH_WORKERS = 6                                 # 并发上限；共享同一 MCP 会话
 _RPC_IDS = itertools.count(2)
 _AH_SIDE_CACHE: dict = {}
-_AH_SIDE_TTL = 43200.0
+_AH_SIDE_TTL = 3600.0                          # A/H 单侧日K缓存 TTL（缩短至 1h，避免 as_of 滞后）
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 
@@ -723,7 +724,7 @@ def overview(force: bool = False) -> dict:
         return report
     report["ok"] = True
     report["n"] = len(groups)
-    report["pulled_at"] = time.strftime("%H:%M")
+    report["pulled_at"] = time.strftime("%H:%M:%S")
     report["error"] = ""
     return report
 
@@ -733,10 +734,10 @@ _CACHE: dict = {"at": 0.0, "done": False, "report": None}
 
 
 def overview_report(force: bool = False) -> dict:
-    """带缓存的 overview()：结果（含失败）进程内 300s；``force`` 绕过
+    """带缓存的 overview()：结果（含失败）进程内 60s；``force`` 绕过
     报告缓存与组缓存。"""
     if not force and _CACHE.get("done") and \
-            time.time() - _CACHE.get("at", 0.0) < CACHE_TTL:
+            time.time() - _CACHE.get("at", 0.0) < REPORT_TTL:
         cached = _CACHE.get("report")
         if isinstance(cached, dict):
             return cached
