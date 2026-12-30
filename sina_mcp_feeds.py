@@ -47,6 +47,7 @@ from urllib.request import Request, urlopen
 import ah_analysis
 import alphapilot_feeds
 import sina_adapter as _adapter
+import tsmom
 
 BASE = "https://mcp.finance.sina.com.cn/mcp-http"
 TOKEN_ENV = "SINA_TOKEN"
@@ -447,7 +448,7 @@ def _period_metric(bars: list[dict], gran: str) -> dict | None:
 
 def _fetch_ah_side(session: str, token: str, market: str,
                    symbol: str) -> dict:
-    """单侧日K → 周/月/季三周期量价（含 as_of）。"""
+    """单侧日K → 周/月/季三周期量价 + 时序动量（TSMOM）信号（含 as_of）。"""
     text = _tool_call(KLINE_TOOL,
                       {"market": market, "symbol": symbol,
                        "num": KLINE_NUM, "fq_type": "qfq"},
@@ -457,6 +458,7 @@ def _fetch_ah_side(session: str, token: str, market: str,
             "week": _period_metric(bars, "week"),
             "month": _period_metric(bars, "month"),
             "quarter": _period_metric(bars, "quarter"),
+            "tsmom": tsmom.compute_tsmom(bars),
             "source": "新浪财经MCP", "adjustment": "qfq"}
 
 
