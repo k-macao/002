@@ -1,8 +1,31 @@
 import unittest
+from datetime import datetime, timedelta
+
 import hk_radar
 
 
 class TestHkRadar(unittest.TestCase):
+    def test_as_of_and_window_are_dynamic(self):
+        """as_of = 当日，window = 按当日滚动 30 天，不再硬编码。"""
+        today = datetime.now()
+        rep = hk_radar.build_report(include_live=False)
+        self.assertEqual(rep["as_of"], today.strftime("%Y-%m-%d"))
+        start = today - timedelta(days=hk_radar.WINDOW_DAYS)
+        self.assertIn(start.strftime("%Y-%m-%d"), rep["window"])
+        self.assertIn(today.strftime("%Y-%m-%d"), rep["window"])
+        self.assertIn(f"过去 {hk_radar.WINDOW_DAYS} 天", rep["window"])
+
+    def test_discover_fresh_uses_dynamic_time_nodes(self):
+        """discover_fresh 的 as_of / window 同样动态。"""
+        today = datetime.now()
+        orig = hk_radar.collect_live_signals
+        try:
+            hk_radar.collect_live_signals = lambda force=True: []
+            rep = hk_radar.discover_fresh(force=True)
+            self.assertEqual(rep["as_of"], today.strftime("%Y-%m-%d"))
+            self.assertIn(today.strftime("%Y-%m-%d"), rep["window"])
+        finally:
+            hk_radar.collect_live_signals = orig
     def test_report_has_seven_targets_including_indices(self):
         rep = hk_radar.build_report(include_live=False)
         self.assertEqual(rep["counts"]["targets"], 7)

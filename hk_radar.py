@@ -31,12 +31,27 @@ from datetime import datetime, timezone
 from typing import Any
 
 COLUMN_NAME = "挖掘机技术哪家强？"
-AS_OF_DEFAULT = "2026-12-27"
-WINDOW_LABEL = "过去 30 天（2026-11-27 ~ 2026-12-27）"
 DISCLAIMER = (
     "每次实时挖掘与公开资讯整理，不构成投资建议；价格、涨跌幅与估值分位均引自标注来源，"
     "本模块不推算、不补值。"
 )
+
+# 栏目级时间节点：按当日动态计算，不再硬编码（避免每次推送停在旧日期）。
+# 标的级 price_ref / ytd_ref 是引用真实来源的研究快照，保留其来源日期不动。
+WINDOW_DAYS = 30
+
+
+def _as_of_today() -> str:
+    """栏目 as_of = 当日日期（本地时区，与推送时间一致）。"""
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _window_label() -> str:
+    """滚动窗口标签：过去 30 天（起 ~ 止），按当日动态计算。"""
+    from datetime import timedelta
+    end = datetime.now()
+    start = end - timedelta(days=WINDOW_DAYS)
+    return f"过去 {WINDOW_DAYS} 天（{start.strftime('%Y-%m-%d')} ~ {end.strftime('%Y-%m-%d')}）"
 
 CACHE_TTL = int(os.environ.get("HK_RADAR_CACHE_TTL", "1800"))
 FETCH_TIMEOUT = int(os.environ.get("HK_RADAR_TIMEOUT", "10"))
@@ -417,9 +432,9 @@ def build_report(include_live: bool = False, force_live: bool = False) -> dict[s
 
     return {
         "column": COLUMN_NAME,
-        "as_of": AS_OF_DEFAULT,
+        "as_of": _as_of_today(),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "window": WINDOW_LABEL,
+        "window": _window_label(),
         "mode": "curated_plus_live" if include_live else "curated_snapshot",
         "headline": headline,
         "counts": {
@@ -494,9 +509,9 @@ def discover_fresh(force: bool = True) -> dict[str, Any]:
 
     return {
         "column": COLUMN_NAME,
-        "as_of": AS_OF_DEFAULT,
+        "as_of": _as_of_today(),
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "window": WINDOW_LABEL,
+        "window": _window_label(),
         "mode": "fresh_live" if is_fresh else "fallback_snapshot",
         "freshness_note": freshness_note,
         "headline": f"{freshness_note}；当前推送 {len(fresh_targets)} 个标的（{len(indices)} 指数 + {len(stocks)} 个股）",

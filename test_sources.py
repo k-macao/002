@@ -158,6 +158,23 @@ class _NewsCardOn:
         super().tearDown()
 
 
+class _HeatmapOn:
+    """把这些用例里的「AI 情绪热力图」卡片临时打开。
+
+    卡片默认隐藏（``sources.HEATMAP_ENABLED = False``，按需求隐藏），
+    但卡片本身的渲染口径仍要守住，所以测这些行为时显式打开开关，用完复原。
+    """
+
+    def setUp(self):
+        super().setUp()
+        self._heatmap_enabled = sources.HEATMAP_ENABLED
+        sources.HEATMAP_ENABLED = True
+
+    def tearDown(self):
+        sources.HEATMAP_ENABLED = self._heatmap_enabled
+        super().tearDown()
+
+
 class NewsCardHiddenTest(unittest.TestCase):
     """「全网快讯」卡片按要求隐藏：正文不再出现，但抓取与信号统计一点也不少。"""
 
@@ -484,7 +501,7 @@ class AnalyzeBriefTest(unittest.TestCase):
         self.assertIn("暂无", battle)
 
 
-class HKEtfPairTest(unittest.TestCase):
+class HKEtfPairTest(_HeatmapOn, unittest.TestCase):
     """每个 AI 关键词都只能输出两个现有港股 ETF，并带对应指数 / 参考标的。"""
 
     def test_every_theme_keyword_has_exactly_two_hk_etfs(self):
@@ -590,7 +607,7 @@ class HKEtfPairTest(unittest.TestCase):
         self.assertIn("CNY 83599.HK", heatmap)
 
 
-class QuantDailyWiringTest(_NewsCardOn, unittest.TestCase):
+class QuantDailyWiringTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
     """「AI 量化日报」接入推送：卡片必须存在、位置在快讯之前、内容不编数。"""
 
     def _brief(self):
@@ -1930,7 +1947,7 @@ class PolicyOfficialSourceTest(unittest.TestCase):
         self.assertEqual(rows[0]["source"], "国务院政策发布")
 
 
-class BuildHtmlTest(_NewsCardOn, unittest.TestCase):
+class BuildHtmlTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
 
     def _kanpan(self):
         """注入三市场快照，避免 HTML 测试打行情接口，并让看盘内容可断言。"""
