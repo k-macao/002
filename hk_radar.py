@@ -27,17 +27,20 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlencode
 
 COLUMN_NAME = "挖掘机技术哪家强？"
 DISCLAIMER = (
-    "每次实时挖掘与公开资讯整理，不构成投资建议；价格、涨跌幅与估值分位均引自标注来源，"
-    "本模块不推算、不补值。"
+    "每次整理，不构成投资建议；价格优先实时行情并标注，"
+    "取不到用快照并标「非实时」；其余引自来源，不推算补值。"
 )
 
 # 栏目级时间节点：按当日动态计算，不再硬编码（避免每次推送停在旧日期）。
-# 标的级 price_ref / ytd_ref 是引用真实来源的研究快照，保留其来源日期不动。
+# 标的级 price_ref / ytd_ref 是引用真实来源的研究快照：价格行会先被实时行情刷新
+# （见 fetch_live_prices），刷新失败才回退快照并标注非实时；ytd_ref 仍为快照口径，
+# 其「截至 X 月 X 日」标注不动。
 WINDOW_DAYS = 30
 
 
@@ -415,12 +418,223 @@ def collect_live_signals(force: bool = False) -> list[dict[str, Any]]:
     return results
 
 
-def build_report(include_live: bool = False, force_live: bool = False) -> dict[str, Any]:
+# ---------------------------------------------------------------- 价格实时刷新
+# 其它模块同款拼法（ah_pairs._h_quotes / sources._HK_INDICES）：东方财富批量行情
+# ulist（指数市场位 100、港股个股市场位 116）主源，腾讯证券批量行情备用。
+# 一次请求取全 7 个标的；任一源失败不抛异常，取不到的标的回退研究快照并标注。
+EM_ULIST_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get"
+EM_UT = "fa5fd1943c7b386f172d6893dbfba10b"      # 与 ah_pairs/sources 同值，东财批量行情必带
+TX_QUOTE_URL = "https://qt.gtimg.cn/q="
+PRICE_SOURCE_EM = "东方财富实时行情"
+PRICE_SOURCE_TX = "腾讯证券行情"
+PRICE_SOURCE_SNAPSHOT = "研究快照"
+_QUOTE_TIMEOUT = int(os.environ.get("HK_RADAR_QUOTE_TIMEOUT", "6"))
+_PRICE_TTL = int(os.environ.get("HK_RADAR_PRICE_TTL", "600"))
+_PRICE_CACHE: dict[str, Any] = {"ts": 0.0, "quotes": {}}
+_QUOTE_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 hk-radar/1.0"
+
+_INDEX_SECIDS = {"800000.HK": "100.HSI", "800700.HK": "100.HSTECH"}
+_INDEX_TX = {"800000.HK": "hkHSI", "800700.HK": "hkHSTECH"}
+
+
+def _http_get_json(url: str, params: dict | None = None) -> dict:
+    full = f"{url}?{urlencode(params)}" if params else url
+    req = urllib.request.Request(full, headers={"User-Agent": _QUOTE_UA})
+    with urllib.request.urlopen(req, timeout=_QUOTE_TIMEOUT) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def _http_get_text(url: str) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": _QUOTE_UA})
+    with urllib.request.urlopen(req, timeout=_QUOTE_TIMEOUT) as resp:
+        return resp.read().decode("utf-8", "replace")
+
+
+GET_JSON = _http_get_json                       # 测试注入点（与 ah_pairs 同惯例）
+GET_TEXT = _http_get_text
+
+
+def _num(value: Any):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and number not in (float("inf"), float("-inf")) else None
+
+
+def _em_secid(code: str) -> str:
+    return _INDEX_SECIDS.get(code) or "116." + code.split(".")[0]
+
+
+def _tx_symbol(code: str) -> str:
+    return _INDEX_TX.get(code) or "hk" + code.split(".")[0]
+
+
+def _quote_date_from_ts(ts: Any) -> str:
+    """东财 f86（秒级时间戳）→ 北京时间日期；不可用时回退当日。"""
+    epoch = _num(ts)
+    if epoch and epoch > 0:
+        try:
+            return datetime.fromtimestamp(int(epoch),
+                                          tz=timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
+        except (OverflowError, OSError, ValueError):
+            pass
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _fetch_prices_eastmoney(codes: list[str]) -> dict[str, dict[str, Any]]:
+    secids = ",".join(_em_secid(c) for c in codes)
+    payload = GET_JSON(EM_ULIST_URL, {
+        "ut": EM_UT, "fltt": 2, "invt": 2,
+        "fields": "f12,f13,f14,f43,f60,f170,f86",
+        "secids": secids,
+    })
+    diff = (((payload or {}).get("data") or {}).get("diff")) or []
+    by_secid = {_em_secid(c): c for c in codes}
+    quotes: dict[str, dict[str, Any]] = {}
+    for row in diff if isinstance(diff, list) else []:
+        if not isinstance(row, dict):
+            continue
+        code = by_secid.get(f"{row.get('f13')}.{row.get('f12')}")
+        price = _num(row.get("f43"))
+        if not code or price is None or price <= 0:
+            continue
+        prev = _num(row.get("f60"))
+        pct = _num(row.get("f170"))
+        if pct is None and prev:
+            pct = round((price - prev) / prev * 100, 2)
+        quotes[code] = {"price": price, "prev": prev, "pct": pct,
+                        "date": _quote_date_from_ts(row.get("f86")),
+                        "source": PRICE_SOURCE_EM}
+    return quotes
+
+
+def _parse_tx_quote_date(raw: str) -> tuple[str, Any]:
+    """腾讯行情第 31 字段（``YYYY/MM/DD HH:MM:SS``）→ (日期, 时间戳)；解析失败回退当日。"""
+    text = (raw or "").strip()
+    try:
+        dt = datetime.strptime(text, "%Y/%m/%d %H:%M:%S")
+        return dt.strftime("%Y-%m-%d"), dt.replace(
+            tzinfo=timezone(timedelta(hours=8))).timestamp()
+    except (TypeError, ValueError):
+        return datetime.now().strftime("%Y-%m-%d"), None
+
+
+def _fetch_prices_tencent(codes: list[str]) -> dict[str, dict[str, Any]]:
+    url = TX_QUOTE_URL + ",".join(_tx_symbol(c) for c in codes)
+    text = GET_TEXT(url)
+    quotes: dict[str, dict[str, Any]] = {}
+    for code in codes:
+        market_code = _tx_symbol(code)
+        marker = f'v_{market_code}="'
+        start = text.find(marker)
+        if start < 0:
+            continue
+        body = text[start + len(marker):].split('"', 1)[0]
+        fields = body.split("~")
+        if len(fields) < 5:
+            continue
+        price = _num(fields[3])
+        if price is None or price <= 0:
+            continue
+        prev = _num(fields[4])
+        pct = round((price - prev) / prev * 100, 2) if prev else None
+        date, _ts = _parse_tx_quote_date(fields[30] if len(fields) > 30 else "")
+        quotes[code] = {"price": price, "prev": prev, "pct": pct,
+                        "date": date, "source": PRICE_SOURCE_TX}
+    return quotes
+
+
+def fetch_live_prices(codes: list[str] | None = None, force: bool = False) -> dict[str, dict[str, Any]]:
+    """7 个标的（缺省全量）的最新行情：东财批量主源 → 腾讯批量备用。
+
+    返回 ``{code: {price, prev, pct, date, source}}``；全部失败返回 ``{}``
+    （调用方回退研究快照并标注）。结果进程内缓存 ``HK_RADAR_PRICE_TTL`` 秒
+    （失败也缓存，避免容量收敛多次渲染时反复等超时）；``force=True`` 绕过缓存。
+    永不抛异常。
+    """
+    wanted = list(codes) if codes else [t["code"] for t in CURATED_TARGETS]
+    now = time.time()
+    cached = _PRICE_CACHE.get("quotes") or {}
+    if not force and _PRICE_CACHE.get("ts") and (now - _PRICE_CACHE["ts"]) < _PRICE_TTL:
+        return {c: cached[c] for c in wanted if c in cached}
+    quotes: dict[str, dict[str, Any]] = {}
+    try:
+        quotes = _fetch_prices_eastmoney(wanted)
+    except Exception:                       # noqa: BLE001  降级备用源
+        quotes = {}
+    missing = [c for c in wanted if c not in quotes]
+    if missing:
+        try:
+            quotes.update(_fetch_prices_tencent(missing))
+        except Exception:                   # noqa: BLE001  如实回退快照
+            pass
+    picked = {c: quotes[c] for c in wanted if c in quotes}
+    _PRICE_CACHE.update({"ts": now, "quotes": picked})
+    return picked
+
+
+def clear_price_cache() -> None:
+    """清价格缓存（测试隔离用）。"""
+    _PRICE_CACHE.update({"ts": 0.0, "quotes": {}})
+
+
+def _fmt_stock_price(value: float) -> str:
+    return f"{value:.2f}".rstrip("0").rstrip(".")
+
+
+def _apply_live_prices(target: dict[str, Any], quotes: dict[str, Any]) -> dict[str, Any]:
+    """单个标的的拷贝：命中实时行情 → 刷新 price_ref 并记来源/日期；未命中 → 快照标注。"""
+    item = dict(target)
+    quote = quotes.get(item.get("code")) if isinstance(quotes, dict) else None
+    price = (quote or {}).get("price") if isinstance(quote, dict) else None
+    item["price_snapshot_ref"] = item.get("price_ref")
+    if isinstance(price, (int, float)) and price > 0:
+        date = str(quote.get("date") or datetime.now().strftime("%Y-%m-%d"))
+        if item.get("kind") == "index":
+            item["price_ref"] = f"{price:,.2f} 点（{date}最新）"
+        else:
+            item["price_ref"] = f"HK${_fmt_stock_price(price)}（{date}最新）"
+        item["price_live"] = True
+        item["price_source"] = str(quote.get("source") or PRICE_SOURCE_EM)
+        item["price_as_of"] = date
+        item["price_pct"] = quote.get("pct")
+    else:
+        item["price_live"] = False
+        item["price_source"] = PRICE_SOURCE_SNAPSHOT
+        item["price_ref"] = f"{item.get('price_ref') or ''}·研究快照（非实时）"
+    return item
+
+
+def _price_freshness_note(targets: list[dict[str, Any]]) -> str:
+    """标题行的价格新鲜度短句（来源/日期在各标的 price_source/price_as_of 字段；
+    句首固定「；价格」以便最紧容量档可整句剥除，见 sources._render_hk_radar）。"""
+    live = [t for t in targets if t.get("price_live")]
+    if not targets:
+        return ""
+    if len(live) == len(targets):
+        dates = sorted({str(t.get("price_as_of")) for t in live if t.get("price_as_of")})
+        tail = f"（{'/'.join(dates)}）" if dates else ""
+        return f"；价格已刷新 {len(live)}/{len(targets)}{tail}"
+    if live:
+        return f"；价格刷新 {len(live)}/{len(targets)}，余为快照（已标注）"
+    return "；价格未刷新，用快照（已标注非实时）"
+
+
+def build_report(include_live: bool = False, force_live: bool = False,
+                 include_prices: bool = False) -> dict[str, Any]:
+    """栏目报告。``include_prices=True`` 时用实时行情刷新各标的 price_ref
+    （``discover_fresh`` 默认开启；静态快照路径保持离线、快照价已标注非实时）。"""
     live_sources = collect_live_signals(force=force_live) if include_live else []
     live_ok = sum(1 for s in live_sources if s["status"] == "ok")
     live_items = sum(s["count"] for s in live_sources)
     indices = [t for t in CURATED_TARGETS if t["kind"] == "index"]
     stocks = [t for t in CURATED_TARGETS if t["kind"] == "stock"]
+    quotes = fetch_live_prices() if include_prices else {}
+    targets = [_apply_live_prices(t, quotes) for t in CURATED_TARGETS]
+    prices_live = sum(1 for t in targets if t.get("price_live"))
 
     headline = (
         f"锁定 {len(CURATED_TARGETS)} 个港股高热标的"
@@ -429,6 +643,8 @@ def build_report(include_live: bool = False, force_live: bool = False) -> dict[s
     )
     if include_live:
         headline += f"；实时探测 {live_ok}/{len(live_sources)} 源可用（{live_items} 条）"
+    if include_prices:
+        headline += _price_freshness_note(targets)
 
     return {
         "column": COLUMN_NAME,
@@ -444,8 +660,10 @@ def build_report(include_live: bool = False, force_live: bool = False) -> dict[s
             "live_sources_total": len(live_sources),
             "live_sources_ok": live_ok,
             "live_items": live_items,
+            "prices_live": prices_live,
+            "prices_total": len(targets),
         },
-        "targets": CURATED_TARGETS,
+        "targets": targets,
         "live_sources": live_sources,
         "disclaimer": DISCLAIMER,
     }
@@ -462,11 +680,13 @@ TICKER_LEXICON: dict[str, list[str]] = {
 }
 
 
-def discover_fresh(force: bool = True) -> dict[str, Any]:
+def discover_fresh(force: bool = True, include_prices: bool = True) -> dict[str, Any]:
     """每次新鲜出炉挖掘 7 个港股标的（含指数），再推入内容栏目。
 
     优先使用实时公开源（Hacker News / GitHub / Reddit / 𝕏）命中的最新讨论条目
     对候选池重新打分排序；当环境无外网或源不可用时，如实标注 fallback_snapshot。
+    价格行默认同步刷新实时行情（include_prices，缓存 TTL 见 fetch_live_prices），
+    刷新失败时快照价已标注非实时——不再拿写死的旧价冒充当日价。
     """
     live_sources = collect_live_signals(force=force)
     all_hits: list[dict[str, Any]] = []
@@ -490,10 +710,13 @@ def discover_fresh(force: bool = True) -> dict[str, Any]:
         scored.append((live_score, -idx, item))
 
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    quotes = fetch_live_prices() if include_prices else {}
     fresh_targets: list[dict[str, Any]] = []
     for rank, (_, _, item) in enumerate(scored[:7], start=1):
+        item = _apply_live_prices(item, quotes)
         item["rank"] = rank
         fresh_targets.append(item)
+    prices_live = sum(1 for t in fresh_targets if t.get("price_live"))
 
     live_ok = sum(1 for s in live_sources if s["status"] == "ok")
     live_items = sum(s["count"] for s in live_sources)
@@ -514,7 +737,9 @@ def discover_fresh(force: bool = True) -> dict[str, Any]:
         "window": _window_label(),
         "mode": "fresh_live" if is_fresh else "fallback_snapshot",
         "freshness_note": freshness_note,
-        "headline": f"{freshness_note}；当前推送 {len(fresh_targets)} 个标的（{len(indices)} 指数 + {len(stocks)} 个股）",
+        "headline": (f"{freshness_note}；当前推送 {len(fresh_targets)} 个标的"
+                     f"（{len(indices)} 指数 + {len(stocks)} 个股）"
+                     + (_price_freshness_note(fresh_targets) if include_prices else "")),
         "counts": {
             "targets": len(fresh_targets),
             "indices": len(indices),
@@ -522,6 +747,8 @@ def discover_fresh(force: bool = True) -> dict[str, Any]:
             "live_sources_total": len(live_sources),
             "live_sources_ok": live_ok,
             "live_items": live_items,
+            "prices_live": prices_live,
+            "prices_total": len(fresh_targets),
         },
         "targets": fresh_targets,
         "live_sources": live_sources,

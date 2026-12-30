@@ -50,6 +50,32 @@ def kline_payload(n=140):
     return json.dumps({"code": 0, "data": bars})   # 倒序（新→旧）
 
 
+def em_kline_payload(n=140):
+    """东方财富公开日K载荷（升序 klines 串），与 _parse_em_kline 契约一致。"""
+    import datetime
+    days = []
+    day = datetime.date(2026, 12, 30)
+    while len(days) < n:
+        if day.weekday() < 5:
+            days.append(day.isoformat())
+        day -= datetime.timedelta(days=1)
+    days.reverse()
+    klines = [f"{d},10.0,{10 + i * 0.01:.2f},10.5,9.5,{1000 + i * 10},100000,1,0.1,0.1,1"
+              for i, d in enumerate(days)]
+    return {"data": {"klines": klines}}
+
+
+def make_get_json():
+    """公开源兜底注入桩：不打网络，恒返回满额日K。"""
+    calls = []
+
+    def fake(url, params=None, timeout=6.0):
+        calls.append((url, dict(params or {})))
+        return em_kline_payload()
+    fake.calls = calls
+    return fake
+
+
 TABLE = {"cnMarketUpdownDistribution": CN, "usMarketStatisticsUpdown": US,
          "hkStockHotBoard": HK, "globalStockHotBoard": CNHOT,
          "globalStockMajorEvents": EV, "cnStockRatingHistory": RT,
@@ -194,16 +220,21 @@ class OverviewTest(unittest.TestCase):
     def setUp(self):
         m.clear_cache()
         self._orig = m.POST_JSON
+        self._orig_get = m.GET_JSON
         os.environ.pop(m.TOKEN_ENV, None)
         os.environ.pop(m.RATING_SYMBOL_ENV, None)
         os.environ.pop(m.USFLOW_SYMBOL_ENV, None)
+        # 默认关公开源兜底：失败模式用例保持离线确定性；兜底用例单独开启并注入桩
+        os.environ[m.PUBLIC_FALLBACK_ENV] = "0"
 
     def tearDown(self):
         m.POST_JSON = self._orig
+        m.GET_JSON = self._orig_get
         m.clear_cache()
         os.environ.pop(m.TOKEN_ENV, None)
         os.environ.pop(m.RATING_SYMBOL_ENV, None)
         os.environ.pop(m.USFLOW_SYMBOL_ENV, None)
+        os.environ.pop(m.PUBLIC_FALLBACK_ENV, None)
 
     def test_ok_all_groups_and_session(self):
         fake = make_post()
@@ -294,6 +325,55 @@ class OverviewTest(unittest.TestCase):
         self.assertTrue(report["ok"])             # 其余七组照常
         self.assertNotIn("ah_vp", report)
         self.assertIn("ah_vp", report["errors"])
+
+    def test_no_token_public_fallback_recovers_ah(self):
+        """无 token（会话快败）+ 公开源兜底开 → 量价 30 对经东财公开日K恢复，
+        市场透视七组如实缺席，session 原因进 errors（不再整报静默失败）。"""
+        os.environ[m.PUBLIC_FALLBACK_ENV] = "1"
+        fake_get = make_get_json()
+        m.GET_JSON = fake_get
+        m.POST_JSON = make_post()          # 无 token 时不应被调用到
+        report = m.overview()
+        self.assertTrue(report["ok"], report)
+        self.assertEqual(report["n"], 1)   # 仅 ah_vp 一组存活
+        self.assertNotIn("cn_breadth", report)
+        self.assertEqual(report["errors"].get("session"), "no token")
+        ah = report["ah_vp"]
+        self.assertEqual(ah["n_pairs"], 30)
+        self.assertEqual(ah["complete_pairs"], 30)
+        self.assertEqual(ah["public_sides"], 60)
+        self.assertEqual(ah["sina_sides"], 0)
+        for pair in ah["pairs"]:
+            for side in ("a", "h"):
+                self.assertEqual(pair[side]["source"], "东方财富")
+                self.assertEqual(pair[side]["adjustment"], "qfq")
+                self.assertTrue(pair[side]["week"])
+        self.assertEqual(len(fake_get.calls), 60)
+
+    def test_kline_tool_fail_public_fallback_fills(self):
+        """MCP 日K工具全失败但会话在 → 公开源逐侧补齐，量价组不缺席。"""
+        os.environ[m.PUBLIC_FALLBACK_ENV] = "1"
+        m.GET_JSON = make_get_json()
+        fake = make_post(fail_tools=("globalStockKlineDaily",))
+        m.POST_JSON = fake
+        os.environ[m.TOKEN_ENV] = "t" * 32
+        report = m.overview()
+        self.assertTrue(report["ok"], report)
+        ah = report["ah_vp"]
+        self.assertEqual(ah["public_sides"], 60)
+        self.assertEqual(ah["sina_sides"], 0)
+        self.assertEqual(ah["complete_pairs"], 30)
+
+    def test_parse_em_kline_and_secid(self):
+        bars = m._parse_em_kline(em_kline_payload(10))
+        self.assertEqual(len(bars), 10)
+        self.assertEqual([b["day"] for b in bars], sorted(b["day"] for b in bars))
+        self.assertLess(bars[0]["close"], bars[-1]["close"])
+        self.assertEqual(m._em_secid({"tx": "sh601398"}, "a"), "1.601398")
+        self.assertEqual(m._em_secid({"tx": "sz002594"}, "a"), "0.002594")
+        self.assertEqual(m._em_secid({"h": "01398.HK"}, "h"), "116.01398")
+        with self.assertRaises(m._McpError):
+            m._parse_em_kline({"data": {"klines": []}})
 
     def test_all_groups_fail(self):
         m.POST_JSON = make_post(fail_tools=tuple(TABLE))
@@ -425,11 +505,14 @@ class PerGroupCacheAndSupervisorTest(unittest.TestCase):
         m.clear_cache()
         self._orig = m.POST_JSON
         os.environ.pop(m.TOKEN_ENV, None)
+        # 关公开源兜底：本类断言的失败/降级语义不被真实网络兜底改变
+        os.environ[m.PUBLIC_FALLBACK_ENV] = "0"
 
     def tearDown(self):
         m.POST_JSON = self._orig
         m.clear_cache()
         os.environ.pop(m.TOKEN_ENV, None)
+        os.environ.pop(m.PUBLIC_FALLBACK_ENV, None)
 
     @staticmethod
     def _tool_calls(fake):

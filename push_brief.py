@@ -46,7 +46,8 @@
 切成 N 页逐页发送，每页带「第 i/N 页」页眉与标题后缀；单页装得下时逐字节
 保持原行为。``AH_PAIRS=0`` 关闭「A+H 溢价看板」取数；
 ``JIN10=0`` 关闭「金十快讯」独立栏目取数（J10_TOKEN → MCP，公开快讯兜底）；
-``SINA=0`` 关闭「新浪财经」取数（A+H 量价 + 市场透视，均走新浪 MCP）。
+``SINA=0`` 关闭「新浪财经」取数（市场透视走新浪 MCP；A+H 量价 MCP 主源
++ AlphaPilot / 东财公开日K兜底，``SINA_PUBLIC_FALLBACK=0`` 关公开源兜底）。
 
 退出码：0 成功，1 未配置 token，2 推送失败，3 大盘数据非最新（已跳过推送），
 4 内容未通过敏感词检测（已跳过推送），5 设计层去 AI 味严格模式拦截（已跳过推送），
@@ -186,8 +187,9 @@ def _split_sina_ah_card(block: str, available: int) -> list[str]:
     suffix = block[close:]
     continuation = re.sub(r'<div class="ev" data-sina-ah-(?:summary|overview|legend)="true">.*?</div>',
                           '', prefix, flags=re.S)
-    continuation = continuation.replace('<span class="tag">新浪财经 · A+H 量价</span>',
-                                        '<span class="tag">续表</span>')
+    # 首卡标题按数据来源走（新浪 MCP / 公开源日K），续表统一只留「续表」
+    continuation = re.sub(r'<span class="tag">[^<]*A\+H 量价[^<]*</span>',
+                          '<span class="tag">续表</span>', continuation)
     continuation = re.sub(r'<span class="sub" data-sina-ah-meta="true"[^>]*>.*?</span>',
                           '', continuation, flags=re.S)
     chunks, current = [], []
@@ -409,7 +411,8 @@ def main():
             print(f"金十快讯取数跳过：{error}", flush=True)
 
     # 新浪财经（MCP 总报告）：A+H 30 对逐对一周 AI 量价 + 市场透视七组。
-    # SINA=0 关闭；SINA_TOKEN 缺失时可用已授权 AlphaPilot 兜底；两者无数据则省略。
+    # SINA=0 关闭；MCP 不可用时 AlphaPilot / 东财公开日K 兜底量价组（见 sina_mcp_feeds）。
+    # 取数结果必须打诊断：此前 ok=False 静默丢卡，Actions 日志里看不到任何原因。
     sina_mcp_report = None
     sina_enabled = os.environ.get("SINA", "1").strip().lower() not in (
         "0", "false", "off", "no")
@@ -419,6 +422,25 @@ def main():
             candidate = sina_mcp_feeds.overview_report(force=True)
             if isinstance(candidate, dict) and candidate.get("ok"):
                 sina_mcp_report = candidate
+                ah_vp = candidate.get("ah_vp") if isinstance(candidate.get("ah_vp"), dict) else None
+                ah_desc = "无"
+                if ah_vp:
+                    ah_desc = "有（public_sides=%s）" % ah_vp.get("public_sides")
+                print("诊断：新浪取数 OK，组数 "
+                      f"{candidate.get('n')}｜A+H 量价 {ah_desc}"
+                      f"｜拉取 {candidate.get('pulled_at') or '-'}", flush=True)
+                if not ah_vp:
+                    print("诊断：新浪 MCP 本轮无 A+H 量价组，推送将不带量价卡；"
+                          f"errors={candidate.get('errors')} "
+                          f"sina_error={candidate.get('sina_error') or '-'}", flush=True)
+            else:
+                cand = candidate if isinstance(candidate, dict) else {}
+                print("诊断：新浪取数未取得总报告（ok=False），本轮推送不带新浪两卡；"
+                      f"error={cand.get('error') or cand.get('sina_error') or '-'}；"
+                      f"errors={cand.get('errors') or '-'}；"
+                      f"SINA_TOKEN 已配置={'是' if os.environ.get('SINA_TOKEN', '').strip() else '否'}；"
+                      f"公开源兜底={'关' if os.environ.get('SINA_PUBLIC_FALLBACK', '1').strip().lower() in ('0', 'false', 'off', 'no') else '开'}",
+                      flush=True)
         except Exception as error:
             print(f"新浪MCP取数跳过：{error}", flush=True)
 

@@ -347,6 +347,17 @@ def _push_table(pairs, start: int, periods, sides, decimals: int, level: int) ->
             f'style="background:#172019;">{head}</tr></thead>{"".join(rows)}</table>')
 
 
+def _push_title(pairs, sides) -> str:
+    """卡片标题按实际数据来源：有新浪 MCP 侧（或来源未标注的存量夹具）沿用原标题；
+    全部为公开源侧时如实标注「公开源日K」，不冒充新浪 MCP。"""
+    sources_seen = {str((side_data(pair, side) or {}).get("source") or "")
+                    for pair in pairs for side, _ in sides}
+    sources_seen.discard("")
+    if sources_seen and "新浪财经MCP" not in sources_seen:
+        return "A+H 量价（公开源日K）"
+    return "新浪财经 · A+H 量价"
+
+
 def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
               decimals: int = 2, pulled_at: str = "") -> str:
     """每 5 对一个顶层卡片；续表只保留组号，图例只出现一次。"""
@@ -363,11 +374,12 @@ def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
         for pair in pairs for side, _ in sides for field in ('pct', 'vol_pct'))] or requested
     count = ah.get("n_pairs") or len(pairs)
     has_data = any(side_available(side_data(pair, side), periods) for pair in pairs for side, _ in sides)
+    card_title = _push_title(pairs, sides)
     if not has_data:
         has_other = any(side_available(side_data(pair, side), PERIODS) for pair in pairs for side, _ in sides)
         status = '暂无周行情' if has_other and all(key == 'week' for key, _ in periods) else '暂无行情'
         return ('<div class="card sina-ah-card" data-sina-ah-part="1" data-empty="true">'
-                '<div class="hdr"><span class="tag">新浪财经 · A+H 量价</span></div>'
+                f'<div class="hdr"><span class="tag">{_esc(card_title)}</span></div>'
                 f'<div class="ev">{_esc(count)} 对；{status}</div></div>')
     sub = [f'{count} 对', '/'.join(label for _, label in periods)]
     if pulled_at:
@@ -382,7 +394,7 @@ def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
                    for pair in pairs for side, _ in sides for field in ('pct', 'vol_pct'))
     output = []
     for index, batch in enumerate(batches):
-        title = '新浪财经 · A+H 量价' if index == 0 else f'续表 {index + 1}/{len(batches)}'
+        title = card_title if index == 0 else f'续表 {index + 1}/{len(batches)}'
         intro = ''
         if index == 0 and summary:
             intro += f'<div class="ev" data-sina-ah-summary="true"><b>AI 周量价</b> {_esc(summary)}</div>'
