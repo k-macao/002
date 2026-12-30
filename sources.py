@@ -5946,6 +5946,9 @@ NEWS_ITEMS_PER_SOURCE = 3
 # 卡片开关：2026-10-27 起按需求**隐藏**「全网快讯」卡片（原始快讯照常抓取，各分析栏目
 # 仍用它们统计信号）。改回 True 即恢复，卡片逻辑与测试都保留，不用重写。
 NEWS_CARD_ENABLED = False
+# 卡片开关：按需求**隐藏**「AI 情绪热力图」卡片（原始热力图数据照常计算，供其它栏目
+# 统计信号）。改回 True 即恢复，卡片逻辑与测试都保留，不用重写。
+HEATMAP_ENABLED = False
 # 「说明 / 注解 / 解析 / 提醒」类文字：2026-10-28 起**默认不展示**。
 # 规则与清理逻辑在 meta_text.py（同一套规则也用在页面与 app.js），改回 False 即恢复原文。
 META_TEXT_ENABLED = True
@@ -7041,6 +7044,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'{body}</div>')
 
     def _render_heatmap(level: int) -> str:
+        if not HEATMAP_ENABLED:
+            return ""
         if not heatmap or not (heatmap.get("keywords") or []):
             headline_hm = _esc(heatmap.get("headline") or "当日样本中暂无关键词命中，热力图等待数据刷新。")
             return (
