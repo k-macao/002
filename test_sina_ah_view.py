@@ -215,6 +215,43 @@ class PushTableTest(unittest.TestCase):
         for text in ('来源', '截至', 'AlphaPilot', '2026-12-10', '2026-12-11'):
             self.assertNotIn(text, out)
 
+    def test_public_source_only_title_is_honest(self):
+        """全侧为公开源（东财日K兜底）→ 标题如实标「公开源日K」；
+        含新浪 MCP 侧 → 沿用原标题；来源未标注的存量结构 → 沿用原标题（兼容）。"""
+        rows = [pair('工商银行'), pair('中国银行')]
+        for row in rows:
+            for side in ('a', 'h'):
+                row[side]['source'] = '东方财富'
+        out = view.push_html({'pairs': rows})
+        self.assertIn('<span class="tag">A+H 量价（公开源日K）</span>', out)
+        self.assertNotIn('新浪财经 · A+H 量价', out)
+        self.assertNotIn('东方财富', out)          # 旧口径：推送不渲染来源名
+        # 混入一侧新浪 MCP → 原标题
+        rows[0]['a']['source'] = '新浪财经MCP'
+        out_mixed = view.push_html({'pairs': rows})
+        self.assertIn('<span class="tag">新浪财经 · A+H 量价</span>', out_mixed)
+        # 来源缺失（存量夹具形态）→ 原标题
+        bare = [{'name': '工商银行',
+                 'a': {'week': {'pct': 1.2, 'vol_pct': 3.0}},
+                 'h': {'week': {'pct': -0.8, 'vol_pct': 2.1}}}]
+        out_bare = view.push_html({'pairs': bare})
+        self.assertIn('<span class="tag">新浪财经 · A+H 量价</span>', out_bare)
+        # 公开源标题下分页拆卡：续表标题照样替换、30 对不丢不重
+        pub_pairs = [pair(item['name'], 1, -1) for item in ah_pairs.PAIRS]
+        for entry in pub_pairs:
+            for side in ('a', 'h'):
+                entry[side]['source'] = '东方财富'
+        group = ah_analysis.analyze_group({'pairs': pub_pairs, 'n_pairs': 30}, llm=False)
+        html = view.push_html(group, level=2)
+        pages = push_brief.paginate_content('<div class="bg">' + html + '</div>', 8000)
+        self.assertGreater(len(pages), 1)
+        self.assertTrue(any('A+H 量价（公开源日K）' in page for page in pages))
+        self.assertTrue(any('<span class="tag">续表</span>' in page for page in pages))
+        names = []
+        for page in pages:
+            names.extend(parse(page).pairs)
+        self.assertEqual(names, [item['name'] for item in ah_pairs.PAIRS])
+
     def test_pagination_keeps_all_pairs_and_tables_intact(self):
         pairs = [pair(item['name'], 1 if index % 2 else -1, -1 if index % 2 else 1)
                  for index, item in enumerate(ah_pairs.PAIRS)]

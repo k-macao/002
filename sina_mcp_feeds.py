@@ -27,6 +27,14 @@ A+H 量价（2026-12-13 三轮探针）：``globalStockKlineDaily``
   - 量变   = 本周期日均成交量 / 上一周期日均成交量 − 1（日均口径，进行中周期公平）
   - 上一周期缺失（上市不足两周期）→ None（不补零）
 
+公开源兜底（2026-12-30 修）：此前 MCP 会话不可用（token 缺失/过期/端点异常）且
+AlphaPilot 未配置时，整份报告 ok=False，微信推送里「A+H 量价 30 对」整卡静默消失。
+现 A+H 日K 另有公开源兜底：新浪 MCP 主源 → 已授权 AlphaPilot 补缺 → 东方财富公开
+日K（push2his，fqt=1 前复权，与 MCP 同为 qfq 口径）逐侧补缺，侧级 `source` 如实
+标注；MCP 全灭时仅量价组可用公开源恢复（市场透视七组仍如实缺席）。开关
+``SINA_PUBLIC_FALLBACK=0`` 可关。会话失败不再短路整报，只有全部组都失败才 ok=False，
+且失败原因进 errors（含 session），推送侧打印诊断，不再静默丢卡。
+
 口径（不编造）：
 - A股分布字段序 = schema「up10」首位 + 围绕 flat 对称推断（up 降序 / down 升序），
   涨/平/跌总数自洽（探针样本 2959+186+2511=5656 家）；极端区间按该序取首尾桶。
@@ -90,6 +98,31 @@ def _http_post_json(url: str, headers: dict, data: dict,
 
 
 POST_JSON = _http_post_json          # 测试注入点
+
+
+# 公开源兜底（东方财富公开日K，与 sources._ASHARE_KLINE_URL 同端点/参数口径）：
+# fqt=1 前复权与 MCP 侧 qfq 同口径；lmt=140 与 MCP num=140 对齐（约两季度）。
+EM_KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+EM_UT = "fa5fd1943c7b386f172d6893dbfba10b"
+PUBLIC_SOURCE = "东方财富"
+PUBLIC_FALLBACK_ENV = "SINA_PUBLIC_FALLBACK"
+PUBLIC_TIMEOUT = 6.0
+
+
+def _http_get_json(url: str, params: dict | None = None,
+                   timeout: float = PUBLIC_TIMEOUT) -> dict:
+    full = f"{url}?{urlencode(params)}" if params else url
+    req = Request(full, headers={"User-Agent": UA})
+    with urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+GET_JSON = _http_get_json            # 测试注入点（公开源兜底）
+
+
+def _public_fallback_enabled() -> bool:
+    return os.environ.get(PUBLIC_FALLBACK_ENV, "1").strip().lower() not in (
+        "0", "false", "off", "no")
 
 
 def _token() -> str:
@@ -462,6 +495,88 @@ def _fetch_ah_side(session: str, token: str, market: str,
             "source": "新浪财经MCP", "adjustment": "qfq"}
 
 
+def _parse_em_kline(payload) -> list[dict]:
+    """东财日K载荷 → 按日期升序的 ``[{day, close, volume}]``（与 _parse_kline 同形状）。
+
+    klines 行格式：date,open,close,high,low,volume,amount,...（升序返回）。
+    """
+    klines = ((payload or {}).get("data") or {}).get("klines") or []
+    bars = []
+    for line in klines if isinstance(klines, list) else []:
+        parts = str(line or "").split(",")
+        if len(parts) < 6:
+            continue
+        day = parts[0].strip()
+        close, volume = _num(parts[2]), _num(parts[5])
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or close is None or close <= 0:
+            continue
+        bars.append({"day": day, "close": close,
+                     "volume": volume if volume is not None and volume >= 0 else None})
+    if not bars:
+        raise _McpError("em kline no usable bars")
+    bars.sort(key=lambda b: b["day"])
+    unique = {}
+    for bar in bars:
+        unique[bar["day"]] = bar
+    return list(unique.values())
+
+
+def _em_secid(pair: dict, side: str) -> str:
+    """A+H 对的一侧 → 东财 secid（A 侧按 tx 前缀市场位，H 侧市场位 116）。"""
+    if side == "a":
+        tx = str(pair.get("tx") or "")
+        digits = "".join(ch for ch in tx if ch.isdigit())
+        return f"{'1' if tx.startswith('sh') else '0'}.{digits}"
+    return "116." + str(pair.get("h") or "").split(".")[0]
+
+
+def _fetch_public_side(pair: dict, side: str) -> dict:
+    """公开源单侧日K → 与 MCP 侧同形状（含三周期 + TSMOM），source 如实标公开源。"""
+    payload = GET_JSON(EM_KLINE_URL, {
+        "ut": EM_UT, "secid": _em_secid(pair, side),
+        "klt": 101, "fqt": 1, "end": "20500101", "lmt": int(KLINE_NUM),
+        "fields1": "f1,f2,f3,f4,f5,f6",
+        "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+    })
+    bars = _parse_em_kline(payload)
+    if side == "a":
+        symbol = str(pair.get("tx") or "")
+    else:
+        symbol = str(pair.get("h") or "").split(".")[0]
+    return {"symbol": symbol, "as_of": bars[-1]["day"],
+            "week": _period_metric(bars, "week"),
+            "month": _period_metric(bars, "month"),
+            "quarter": _period_metric(bars, "quarter"),
+            "tsmom": tsmom.compute_tsmom(bars),
+            "source": PUBLIC_SOURCE, "adjustment": "qfq"}
+
+
+def _fill_public_sides(entries: list, pairs: list) -> tuple[int, list]:
+    """用公开源补齐仍缺的侧（并发同 _workers）；返回 (成功侧数, 错误串列表)。"""
+    missing = [(index, side) for index, entry in enumerate(entries)
+               for side in ("a", "h") if not entry.get(side)]
+    if not missing:
+        return 0, []
+
+    def fetch(item):
+        index, side = item
+        try:
+            return index, side, _fetch_public_side(pairs[index], side), ""
+        except Exception as exc:            # 单侧失败不影响其余侧
+            return index, side, None, str(exc)
+
+    filled, errors = 0, []
+    with ThreadPoolExecutor(max_workers=_workers()) as pool:
+        for future in as_completed([pool.submit(fetch, item) for item in missing]):
+            index, side, value, error = future.result()
+            if value:
+                entries[index][side] = value
+                filled += 1
+            else:
+                errors.append(f"{pairs[index].get('name')}.{side}: public: {error}")
+    return filled, errors
+
+
 def _pairs():
     import ah_pairs
     return list(ah_pairs.PAIRS[:AH_TOP_N])
@@ -558,6 +673,11 @@ def _fetch_ah_vp(session: str, token: str, force: bool = False, budget: int | No
                 value.setdefault("source", "AlphaPilot")
                 value.setdefault("adjustment", "unknown")
                 entry[side] = value
+    # 公开源兜底（最后一档）：MCP/AlphaPilot 仍缺的侧用东财公开日K补齐。
+    # MCP 会话整体不可用时 requested 已按 no-session 计价，这里是量价组唯一恢复路径。
+    if _public_fallback_enabled() and any(not e[side] for e in entries for side in ("a", "h")):
+        _filled, public_errors = _fill_public_sides(entries, pairs)
+        side_errors.extend(public_errors)
     for index, pair in enumerate(pairs):
         for side in ("a", "h"):
             if entries[index][side] is None:
@@ -582,7 +702,9 @@ def _fetch_ah_vp(session: str, token: str, force: bool = False, budget: int | No
              "attempts": attempts, "sina_sides": sum(1 for e in entries for side in ("a", "h")
                                                     if (e[side] or {}).get("source") == "新浪财经MCP"),
              "alpha_sides": sum(1 for e in entries for side in ("a", "h")
-                                                 if (e[side] or {}).get("source") == "AlphaPilot")}
+                                                 if (e[side] or {}).get("source") == "AlphaPilot"),
+             "public_sides": sum(1 for e in entries for side in ("a", "h")
+                                                 if (e[side] or {}).get("source") == PUBLIC_SOURCE)}
     return ah_analysis.analyze_group(group)
 
 
@@ -640,7 +762,11 @@ def overview(force: bool = False) -> dict:
         session, token = _open_session()
     except _McpError as exc:
         session_error = str(exc)
-        if not (alphapilot_feeds.enabled() and alphapilot_feeds.is_configured()):
+        # 会话失败（无 token / 过期 / 端点异常）不再短路整报：市场透视七组跳过，
+        # A+H 量价组继续走 AlphaPilot → 公开源兜底。仅当兜底也全不可用时快败，
+        # 保持无 token + 无兜底环境的旧语义（error=no token 立即返回）。
+        if not (alphapilot_feeds.enabled() and alphapilot_feeds.is_configured()) \
+                and not _public_fallback_enabled():
             base["error"] = str(exc)
             return base
 
@@ -696,6 +822,7 @@ def overview(force: bool = False) -> dict:
         report["alphapilot"] = report["ah_vp"].get("alphapilot", report["alphapilot"])
     if session_error:
         report["sina_error"] = session_error
+        report["errors"].setdefault("session", session_error)
     if "ah_vp" not in report and alphapilot_feeds.enabled() and alphapilot_feeds.is_configured():
         report["alphapilot"]["error"] = report["errors"].get("ah_vp", "")
 

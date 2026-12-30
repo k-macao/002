@@ -7517,7 +7517,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         if not isinstance(rep, dict) or not rep.get("targets"):
             return ""
         targets = rep["targets"]
-        headline = _esc(rep.get("headline") or "")
+        headline_text = str(rep.get("headline") or "")
+        if level == 0:
+            # 最紧容量档：剥除标题行价格新鲜度短句（句首固定「；价格」），
+            # 保证收敛档不因价格标注变长而超限（rows 已整段省略）。
+            headline_text = headline_text.split("；价格", 1)[0]
+        headline = _esc(headline_text)
         col = _esc(rep.get("column") or "挖掘机技术哪家强？")
         as_of = _esc(rep.get("as_of") or "")
         rows = []

@@ -602,6 +602,14 @@ class Handler(SimpleHTTPRequestHandler):
                 candidate = sina_mcp_feeds.overview_report(force=True)
                 if isinstance(candidate, dict) and candidate.get("ok"):
                     sina_mcp = candidate
+                    if not isinstance(candidate.get("ah_vp"), dict):
+                        print("诊断：新浪 MCP 本轮无 A+H 量价组（ah_vp 缺失），"
+                              f"errors={candidate.get('errors')}", flush=True)
+                else:
+                    cand = candidate if isinstance(candidate, dict) else {}
+                    print("诊断：新浪取数未取得总报告（ok=False），本轮不带新浪两卡；"
+                          f"error={cand.get('error') or cand.get('sina_error') or '-'}；"
+                          f"errors={cand.get('errors') or '-'}", flush=True)
             except Exception as error:
                 print(f"新浪MCP取数跳过：{error}", flush=True)
         content = sources.build_html(brief, review=sources.analyze_ashare(market_payload["market"]),

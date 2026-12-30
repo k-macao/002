@@ -319,12 +319,13 @@ class PaginationTest(unittest.TestCase):
             self.assertEqual(payload["token"], "fake-token-page")
             self.assertNotIn("topic", payload)     # 仍是一对一
             self.assertIn(f"第 {index}/{total} 页", payload["content"])
-        # 分页是全文子集：首卡（量化日报）与靠后的卡片（大 V 分析）都要在场，
-        # 且首卡落在第 1 页（快讯卡默认 NEWS_CARD_ENABLED=False 本就不渲染）。
+        # 分页是全文子集：量化日报与靠后的大 V 分析都要在场（不丢卡）；
+        # 第 1 页必带刊头。卡片落页随各卡体量在页界附近浮动，不再断言某卡必在第 1 页
+        # （港股雷达快照标注变长后量化日报会顺延到第 2 页——分页契约不变）。
         joined = "".join(p["content"] for p in self.sent)
         self.assertIn("AI 量化日报", joined)
         self.assertIn("大 V 分析", joined)
-        self.assertIn("AI 量化日报", self.sent[0]["content"])
+        self.assertIn("章鱼 AI·全景分析（对冲组合002）", self.sent[0]["content"])
 
     def test_ah_card_flows_into_push(self):
         # AH_PAIRS 开 + 夹具注入 → 推送正文带 A+H 溢价看板卡。
