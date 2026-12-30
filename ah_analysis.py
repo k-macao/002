@@ -254,10 +254,30 @@ def analyze_group(group: dict, llm: bool = True) -> dict:
     summary = f"至少一侧有周涨跌数据 {len(ranked)} 对；A/H 同涨 {both_up} 对、同跌 {both_down} 对、方向分歧 {mixed} 对。"
     if top:
         summary += "量价异动优先观察：" + "、".join(top) + "。"
+    # 时序动量（TSMOM）汇总：逐侧信号方向计数与平均仓位
+    tsmom_sides = []
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            continue
+        for side in ("a", "h"):
+            data = pair.get(side)
+            if isinstance(data, dict) and isinstance(data.get("tsmom"), dict):
+                tsmom_sides.append(data["tsmom"])
+    tsmom_summary = ""
+    if tsmom_sides:
+        import tsmom as _tsmom
+        tsum = _tsmom.summarize(tsmom_sides)
+        counts = tsum["counts"]
+        tsmom_summary = (f"时序动量 {tsum['covered']}/{tsum['total']} 侧有信号："
+                         f"持有 {counts.get('up', 0)}、空仓 {counts.get('down', 0)}、"
+                         f"观望 {counts.get('flat', 0)}；"
+                         + (f"平均仓位 {tsum['avg_position']}。" if tsum["avg_position"] is not None
+                            else "仓位待波动率。"))
     group["ai"] = {"engine": "rules+deepseek" if generated else "rules",
                     "llm": {"status": status, "model": _model() if generated else "",
                             "count": len(generated)},
                     "summary": summary, "top": top, "ranked": len(ranked),
                     "same_up": both_up, "same_down": both_down, "mixed": mixed,
+                    "tsmom_summary": tsmom_summary,
                     "method": "周涨跌幅绝对值与日均量变绝对值排序；不构成投资建议"}
     return group

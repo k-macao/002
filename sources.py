@@ -6796,6 +6796,120 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                                       sides=_sina_ad.ADAPTER.sides, decimals=pct_dec,
                                       pulled_at=sina_mcp.get("pulled_at") or "")
 
+    def _render_tsmom(level: int) -> str:
+        """「时序动量跟踪」卡：A+H 30 对逐侧 TSMOM 信号（多窗口收益、方向、波动率、仓位）。
+
+        数据来自 sina_mcp["ah_vp"] 每侧的 ``tsmom`` 字段（tsmom.compute_tsmom）。
+        None、ok=False 或无 tsmom 数据时整卡省略。仅给信号与仓位建议，不构成投资建议。
+        """
+        if not isinstance(sina_mcp, dict) or not sina_mcp.get("ok"):
+            return ""
+        ah = sina_mcp.get("ah_vp")
+        if not isinstance(ah, dict) or not ah.get("pairs"):
+            return ""
+        pairs = [p for p in (ah.get("pairs") or [])
+                 if isinstance(p, dict) and p.get("name")]
+        # 收集有 tsmom 数据的侧
+        sides_with_data = []
+        for pair in pairs:
+            for side, side_label in _sina_ad.ADAPTER.sides:
+                data = pair.get(side)
+                if isinstance(data, dict) and isinstance(data.get("tsmom"), dict):
+                    sides_with_data.append((pair, side, side_label, data["tsmom"]))
+        if not sides_with_data:
+            return ""
+        pulled_at = sina_mcp.get("pulled_at") or ""
+        count = len(pairs)
+        # 概览：方向计数 + 平均仓位
+        import tsmom as _tsmom
+        tsum = _tsmom.summarize([s[3] for s in sides_with_data])
+        sub_bits = [f"{count} 对", f"{tsum['covered']} 侧有信号"]
+        if pulled_at:
+            sub_bits.append(f"拉取 {pulled_at}")
+        sub_bits.append("来源 新浪财经MCP")
+        # 方向标签配色
+        direction_style = {"up": ("持有", "#28651f"), "down": ("空仓", "#a52e36"),
+                           "flat": ("观望", "#52614f"), "missing": ("缺数", "#718078")}
+        vol_state_style = {"收缩": "#28651f", "扩张": "#a52e36",
+                           "持平": "#52614f", "不足": "#718078"}
+        ink = "#111111"
+        muted = "#6b6b6b"
+        rule = "#e6e6e6"
+        lines = []
+        # 概览行
+        counts = tsum["counts"]
+        overview_bits = []
+        for key, label, color in (("up", "持有", "#28651f"), ("down", "空仓", "#a52e36"),
+                                   ("flat", "观望", "#52614f")):
+            if counts.get(key):
+                overview_bits.append(
+                    f'<span style="color:{color};font-weight:700;">{label} {counts[key]}</span>')
+        avg_pos = tsum["avg_position"]
+        if avg_pos is not None:
+            overview_bits.append(
+                f'<span style="color:{muted};">平均仓位 {avg_pos}</span>')
+        if overview_bits:
+            lines.append(f'<div class="ev"><b>概览</b> ' + ' / '.join(overview_bits) + '</div>')
+        # 逐侧明细表
+        headers = (('标的·侧', '30%'), ('主窗口收益', '18%'), ('方向', '10%'),
+                   ('波动率', '14%'), ('波动状态', '12%'), ('仓位', '10%'))
+        head = ''.join(f'<th scope="col" style="width:{w};color:#ffffff;text-align:left;'
+                       f'white-space:nowrap;">{_esc(l)}</th>' for l, w in headers)
+        rows = []
+        stripes = ("#f1f6e9", "#ffffff")
+        for index, (pair, side, side_label, sig) in enumerate(sides_with_data):
+            stripe = stripes[index % 2]
+            name = str(pair.get("name") or "")
+            code = ""
+            codes = pair.get("codes") if isinstance(pair.get("codes"), dict) else {}
+            if codes.get(side):
+                code = str(codes[side])
+            elif data_symbol := str(pair.get(side, {}).get("symbol") or ""):
+                code = data_symbol
+            visible = f"{name}·{side_label}" if side == "a" else side_label
+            name_html = (f'<th scope="row" style="text-align:left;color:#172019;'
+                         f'white-space:nowrap;"><b>{_esc(visible)}</b>'
+                         + (f'<small style="display:block;color:#52614f;font-size:9px;">{_esc(code)}</small>' if code else '')
+                         + '</th>')
+            # 主窗口收益
+            primary = sig.get("primary_label") or ""
+            win = (sig.get("windows") or {}).get(primary) or {}
+            ret = win.get("return")
+            ret_text = f"{ret:+.2%}" if isinstance(ret, (int, float)) else "—"
+            ret_color = "#28651f" if isinstance(ret, (int, float)) and ret > 0 else (
+                "#a52e36" if isinstance(ret, (int, float)) and ret < 0 else muted)
+            # 方向
+            dir_label, dir_color = direction_style.get(sig.get("direction") or "missing",
+                                                       ("缺数", "#718078"))
+            # 波动率
+            vol = sig.get("volatility")
+            vol_text = f"{vol:.2%}" if isinstance(vol, (int, float)) else "—"
+            # 波动状态
+            vstate = sig.get("vol_state") or "不足"
+            vstate_color = vol_state_style.get(vstate, muted)
+            # 仓位
+            pos = sig.get("position")
+            pos_text = f"{pos:.0%}" if isinstance(pos, (int, float)) else "—"
+            pos_color = "#28651f" if isinstance(pos, (int, float)) and pos > 0 else muted
+            rows.append(
+                f'<tr bgcolor="{stripe}" style="background:{stripe};">'
+                f'{name_html}'
+                f'<td style="color:{ret_color};font-weight:700;white-space:nowrap;">{ret_text}</td>'
+                f'<td style="color:{dir_color};font-weight:700;white-space:nowrap;">{dir_label}</td>'
+                f'<td style="white-space:nowrap;">{vol_text}</td>'
+                f'<td style="color:{vstate_color};white-space:nowrap;">{vstate}</td>'
+                f'<td style="color:{pos_color};font-weight:700;white-space:nowrap;">{pos_text}</td>'
+                f'</tr>')
+        body = (f'<table class="sina-ah-push-table" role="table" cellpadding="4" cellspacing="0" '
+                f'style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:11px;'
+                f'line-height:1.35;"><thead><tr bgcolor="#172019" style="background:#172019;">{head}</tr></thead>'
+                f'{"".join(rows)}</table>')
+        return (f'<div class="card"><div class="hdr"><span class="tag">时序动量跟踪</span>'
+                f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
+                + ''.join(lines) + body
+                + f'<div class="ftr">时序动量（TSMOM）：只看标的自身回看收益定方向，波动率缩放仓位；'
+                f'主窗口为最长可用窗口。仅信号与仓位建议，不构成投资建议。</div></div>')
+
     def _render_sina_mcp(level: int) -> str:
         """「新浪财经 · 市场透视」卡（sina_mcp_feeds.overview_report，2026-12-13）。
 
@@ -7697,6 +7811,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + _render_ah(deep_level)
             + _render_jin10(deep_level)
             + _render_sina_ah(deep_level)
+            + _render_tsmom(deep_level)
             + _render_sina_mcp(deep_level)
             + heatmap_card
             + _policy_card(tight=deep_level < 2)
