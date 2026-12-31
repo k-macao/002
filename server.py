@@ -333,7 +333,7 @@ class Handler(SimpleHTTPRequestHandler):
                                       "text/plain; charset=utf-8")
             return self.send_json(HTTPStatus.OK, report)
         if path in ("/api/hk-radar", "/api/hk-community-radar"):
-            # 「挖掘机技术哪家强？」：每次新鲜出炉挖掘 7 个港股标的（含指数）再推入栏目。
+            # 「挖掘机技术哪家强？」：候选池动态选股（含指数锚）每次新鲜出炉再推入栏目。
             # ?format=prompt 返回 AI 提示词；?force=0 可复用短期缓存。
             qs = parse_qs(query)
             fmt = (qs.get("format") or ["json"])[0].strip().lower()

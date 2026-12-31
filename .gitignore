@@ -17,6 +17,8 @@ brief_history.json
 brief_history.json.tmp
 radar_history.json
 radar_history.json.tmp
+hk_radar_history.json
+hk_radar_history.json.tmp
 
 # 官方政策源头抓取缓存：由 policy_impact.py --refresh --write 或
 # .github/workflows/policy-ledger.yml 生成，需要入库（静态页与接口都读它）。
