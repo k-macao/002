@@ -137,7 +137,7 @@ class BuildHtmlIntegrationTest(unittest.TestCase):
         def at(label):
             return out.index(f'<span class="tag">{label}</span>')
 
-        self.assertLess(at("AI 板块机会"), at("大 V 分析"))
+        self.assertLess(at("大 V 分析"), at("AI 板块机会"))  # 框架推演在板块机会之前
         self.assertLess(at("大 V 分析"), at("全网快讯"))
 
     def test_build_html_evidence_is_escaped(self):

@@ -755,17 +755,18 @@ class QuantDailyWiringTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
         self.assertLess(out.index('<span class="tag">AI 量化日报</span>'),
                         out.index('<span class="tag">全网快讯</span>'))
 
-    def test_quant_card_leads_the_body(self):
-        # 「AI 量化日报」是正文第一张卡片：只在刊头之后、其它任何栏目之前。
+    def test_daily_summary_leads_quant_follows(self):
+        # 分析师晨报顺序：刊头 → AI 每日总结先给结论 → AI 量化日报模型仓位紧随其后。
         out = sources.build_html(self._brief())
         quant_at = out.index('<span class="tag">AI 量化日报</span>')
-        self.assertLess(out.index("章鱼 AI·全景分析"), quant_at)      # 刊头仍在最前
-        for label in ("AI 每日总结", "AI 看盘", "AI 情绪热力图", "AI 政策分析",
+        brief_at = out.index('<span class="tag">AI 每日总结</span>')
+        self.assertLess(out.index("章鱼 AI·全景分析"), brief_at)      # 刊头仍在最前
+        self.assertLess(brief_at, quant_at)                          # 结论先于量化卡
+        for label in ("AI 看盘", "AI 情绪热力图", "AI 政策分析",
                       "AI 板块机会", "大 V 分析"):
             self.assertGreater(out.index(f'<span class="tag">{label}</span>'), quant_at, label)
-        # 刊头与量化卡之间不夹别的卡片
-        # 刊头与量化卡之间不夹别的卡片（between 末尾正好是量化卡自己的开标签）
-        between = out[out.index("章鱼 AI·全景分析"):quant_at]
+        # 每日总结与量化卡之间不夹别的卡片（between 末尾正好是量化卡自己的开标签）
+        between = out[brief_at:quant_at]
         self.assertEqual(between.count('<div class="card">'), 1)
 
     def test_quant_card_accepts_injected_report(self):
@@ -2136,21 +2137,21 @@ class BuildHtmlTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
         self.assertLess(out.index("AI 板块机会"), out.index("全网快讯"))
 
     def test_build_html_places_kanpan_right_after_daily_summary(self):
-        # 「AI 看盘」紧跟「AI 每日总结」之后：两张卡片之间不能夹任何其它卡片，
-        # 其后才是「AI 情绪热力图 → AI 政策分析 → … → AI 板块机会 → 全网快讯」。
+        # 结论层（每日总结→量化仓位）之后紧跟「AI 看盘」复盘，
+        # 其后按热力图 → 政策分析 → 政策深度 → 大 V → 板块机会 → 全网快讯排列。
         brief = {name: sources._demo_items(name) for name in sources.SOURCES}
         out = sources.build_html(brief, **self._kanpan())
 
         def at(label: str) -> int:
             return out.index(f'<span class="tag">{label}</span>')
 
-        # 「AI 量化日报」放最开头（紧随刊头），其后才是叙事型栏目。
-        order = ["AI 量化日报", "AI 每日总结", "AI 看盘", "AI 情绪热力图", "AI 政策分析",
-                 "AI 政策深度", "AI 板块机会", "大 V 分析", "全网快讯"]
+        # 分析师晨报顺序：结论 → 复盘 → 政策框架 → 大 V 推演在板块机会之前 → 信息验证层全网快讯。
+        order = ["AI 每日总结", "AI 量化日报", "AI 看盘", "AI 情绪热力图", "AI 政策分析",
+                 "AI 政策深度", "大 V 分析", "AI 板块机会", "全网快讯"]
         positions = [at(label) for label in order]
         self.assertEqual(positions, sorted(positions), "板块顺序应为 " + " → ".join(order))
-        between = out[at("AI 每日总结"):at("AI 看盘")]
-        self.assertEqual(between.count('<div class="card">'), 1, "每日总结与看盘之间不应再夹其它卡片")
+        between = out[at("AI 每日总结"):at("AI 量化日报")]
+        self.assertEqual(between.count('<div class="card">'), 1, "每日总结与量化卡之间不应再夹其它卡片")
         # 三个市场在同一张看盘卡里，且都排在热力图之前。
         for market in ("A 股", "港股", "美股"):
             self.assertLess(at("AI 看盘"), out.index(f'<span class="tag">{market}</span>'))
@@ -2453,10 +2454,11 @@ class IndieRadarCardTest(_NewsCardOn, unittest.TestCase):
         self.assertIn("今日赚钱案例", out)
         self.assertIn("今日心法", out)
 
-    def test_card_sits_between_opportunities_and_big_v(self):
+    def test_card_sits_after_big_v_in_appendix(self):
+        # 附录区：独立开发雷达在板块机会与大 V 框架之后（信息验证层再往后）。
         out = sources.build_html(self._brief(), radar=self._report())
         self.assertLess(out.index("AI 板块机会"), out.index("AI 独立开发雷达"))
-        self.assertLess(out.index("AI 独立开发雷达"), out.index("大 V 分析"))
+        self.assertLess(out.index("大 V 分析"), out.index("AI 独立开发雷达"))
 
     def test_capacity_tiers_degrade(self):
         report = self._report()
@@ -2955,15 +2957,15 @@ class IndicatorLabPushTest(FakeHithinkMixin, _NewsCardOn, unittest.TestCase):
         self.assertNotIn('<span class="tag">指标公式库</span>', out)
         self.assertNotIn('class="fx-formula-name"', out)
 
-    def test_card_sits_at_top_before_bigv_and_news(self):
-        # 现设计：「指标实测」与「挖掘机技术哪家强？」放最开头（_render_full 口径），
-        # 大 V 分析与全网快讯在后——旧「大V → 指标实测 → 快讯」顺序已变更。
+    def test_card_sits_in_appendix_after_bigv_and_news(self):
+        # 现设计（分析师晨报顺序）：「指标实测」属附录验证层，在大 V 与全网快讯之后，
+        # A+H 溢价 / 时序动量 / 量价 30 对之前——旧「置顶」口径已变更。
         out = sources.build_html(self._brief(), **self._kanpan())
         i_big = out.index('tag">大 V 分析')
         i_lab = out.index('<span class="tag">指标实测</span>')
         i_news = out.index('<span class="tag">全网快讯</span>')
-        self.assertTrue(i_lab < i_big < i_news,
-                        f"顺序应为 指标实测（置顶）→ 大V → 全网快讯，实际 {i_big} {i_lab} {i_news}")
+        self.assertTrue(i_big < i_news < i_lab,
+                        f"顺序应为 大V → 全网快讯 → 指标实测（附录），实际 {i_big} {i_lab} {i_news}")
 
     def test_capacity_gates_level(self):
         # 容量档 0：整段让位（免费额度挤不下时的收敛口径）
@@ -3518,20 +3520,26 @@ class Jin10CardTest(_HeatmapOn, unittest.TestCase):
         self.assertNotIn("<b>★</b>", seg)
         self.assertIn("公开快讯条", seg)               # 兜底條目標題同樣轉文字
 
-    def test_position_between_ah_and_heatmap(self):
-        out = sources.build_html(self._brief(), jin10=self._jin10(),
-                                 max_length=100000)
+    def test_position_after_heatmap_before_news(self):
+        # 信息验证层：金十在复盘层（热力图）之后、全网快讯之前。
+        original = sources.NEWS_CARD_ENABLED
+        sources.NEWS_CARD_ENABLED = True
+        try:
+            out = sources.build_html(self._brief(), jin10=self._jin10(),
+                                     max_length=100000)
+        finally:
+            sources.NEWS_CARD_ENABLED = original
         j_pos = out.index('<span class="tag">金十快讯</span>')
         h_pos = out.index('<span class="tag">AI 情绪热力图</span>')
-        self.assertLess(j_pos, h_pos)                 # 金十快讯在热力图之前
+        self.assertLess(h_pos, j_pos)                 # 金十在热力图之后
+        self.assertLess(j_pos, out.index('<span class="tag">全网快讯</span>'))
 
     @staticmethod
     def _jin10_seg(text: str) -> str:
         """只取金十快讯卡片段（.ev 行样式被其他卡共用，不能全文计数）。"""
         start = text.index('<span class="tag">金十快讯</span>')
-        marker = '<span class="tag">AI 情绪热力图</span>'
-        end = text.index(marker, start) if marker in text[start:] else len(text)
-        return text[start:end]
+        nxt = text.find('<div class="card', start)
+        return text[start:nxt] if nxt >= 0 else text[start:]
 
     def test_theme_row_cap_by_level(self):
         # 主题数随容量档收敛：深度档最多 6 个主题行，摘要档（容量极小）最多 2 行
@@ -3708,10 +3716,11 @@ class SinaAhCardTest(_HeatmapOn, unittest.TestCase):
             self.assertNotIn("新浪财经 · A+H 量价",
                              self._render(sina_mcp=bad))
 
-    def test_position_before_heatmap_and_no_hq_card(self):
+    def test_position_last_after_heatmap_and_no_hq_card(self):
+        # 量价 30 对压到全文最后作数据附录：在热力图之后（旧「热力图之前」口径已变更）。
         out = self._render(sina_mcp=self.MCP)
-        self.assertLess(out.index("新浪财经 · A+H 量价"),
-                        out.index("AI 情绪热力图"))
+        self.assertLess(out.index("AI 情绪热力图"),
+                        out.index("新浪财经 · A+H 量价"))
         # 原 hq「重要指标」12 项卡已下线
         self.assertNotIn("重要指标", out)
 
@@ -3805,11 +3814,12 @@ class SinaMcpCardTest(_HeatmapOn, unittest.TestCase):
             self.assertNotIn("新浪财经 · 市场透视",
                              self._render(sina_mcp=bad))
 
-    def test_position_after_ah_before_heatmap(self):
+    def test_position_after_heatmap_in_review_layer(self):
+        # 复盘层：看盘 → 热力图 → 市场透视（当日市场结构数据归复盘验证，旧「透视在热力图前」已变更）。
         out = self._render(sina_mcp=self.MCP)
         b = out.index("新浪财经 · 市场透视")
         c = out.index("AI 情绪热力图")
-        self.assertLess(b, c)
+        self.assertLess(c, b)
 
 
 if __name__ == "__main__":

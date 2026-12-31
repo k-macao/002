@@ -6291,11 +6291,14 @@ def build_html(
     2026-10-28 起「AI 政策研报」整栏下线（思维导图 / LSTM × Prophet / 结构化研报），
     推送不再组装这三块，也不再为它抓日 K。
     ``max_items_per_source`` / ``max_length`` 参数保留用于兼容既有调用与推送容量配置；
-    正文以分析栏目为主（AI 每日总结 → AI 看盘 → AI 情绪热力图 → AI 政策分析 → AI 政策深度 → AI 板块机会 → 大 V 分析），
-    「AI 看盘」紧跟「AI 每日总结」之后，让最新的 A 股 / 港股 / 美股行情在开篇就能看到；
+    正文以分析栏目为主，板块顺序按分析师晨报逻辑（2026-12-31 重排）：结论（AI 每日总结 →
+    AI 量化日报）→ 复盘（AI 看盘 → AI 情绪热力图 → 新浪市场透视）→ 环境框架（AI 政策分析 →
+    AI 政策深度 → 大 V 分析）→ 机会选股（AI 板块机会 → 挖掘机技术哪家强？）→ 信息验证
+    （金十快讯 → 全网快讯）→ 附录验证（AI 独立开发雷达 → 指标实测 → A+H 溢价看板 →
+    时序动量跟踪）→ 量价 30 对（新浪 A+H 量价）压到最后一张卡；
     不展示监测平台清单、时间核对或推送协议说明。
-    **「AI 量化日报」卡片放正文最开头**（紧随刊头，其它栏目都在它之后；见 :func:`_quant_report`）：
-    量化信号是决策入口——先给权益仓位与五维结论，再往下看叙事型栏目；
+    **「AI 量化日报」在结论层第二位**（每日总结之后、看盘之前；见 :func:`_quant_report`）：
+    量化信号紧随主结论——先给权益仓位与五维结论，再往下看复盘与叙事型栏目；
     五维信号 + 权益仓位中枢 + 风险摘要；``quant`` 参数可注入已算好的报表，字符额度极紧时整段省略。
     **「全网快讯」列表默认已隐藏**（``NEWS_CARD_ENABLED = False
 # 「说明 / 注解 / 解析 / 提醒」类文字：2026-10-28 起**默认不展示**。
@@ -7961,7 +7964,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         )
 
     def _news_card(per_source: int) -> str:
-        """正文最后的「全网快讯」列表：按板块分组，每源最多 ``per_source`` 条，只显示标题、隐藏来源。
+        """信息验证层的「全网快讯」列表：按板块分组，每源最多 ``per_source`` 条，只显示标题、隐藏来源。
 
         - 按「板块 → 数据源」顺序取每源前 ``per_source`` 条，再跨源去重（同一条新闻被多源转载只留一条）；
         - 每个板块一行小标题（财经快讯 / 热搜热点 / 政策发布 · 官方信息源 / 全球政经媒体 / 公民科技 · 政治透明度），
@@ -8037,7 +8040,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'{outline_html}</div>')
 
     def _render_full(max_per_src: int | None, deep_level: int = 2) -> str:
-        # 分析栏目 + 正文最后的「全网快讯」列表；监测平台清单与数量遥测不进入正文。
+        # 分析栏目（分析师晨报顺序）+ 全网快讯；监测平台清单与数量遥测不进入正文。
         # ``max_per_src`` 为本次容量口径允许的每源条数，快讯列表最多 3 条，
         # 容量不够时随收敛档位降到 2 / 1 条，为 0 时整段省略。
         # ``deep_level``：2 = 政策深度层全量（含舆情逐条、传导图谱全量、板块传导），1 = 精简，0 = 整段省略。
@@ -8054,25 +8057,27 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div style="color:{ink};font-size:20px;font-weight:800;">章鱼 AI·全景分析（对冲组合002）</div>'
             f'<div style="color:{muted};font-size:11px;margin-top:4px;">对冲组合量化策略 · 全网 AI 调研境内外数据，由多个大模型混合部署。</div>'
             f'</div>{mtx_html}</div></div>'
-            # 「指标实测」与「挖掘机技术哪家强？」放最开头。
-            + _indicator_lab_card(deep_level, indicator)
-            + _render_hk_radar(deep_level)
-            # 「AI 量化日报」紧随其后：量化信号是决策入口，先给仓位与五维结论，再往下看叙事型栏目。
-            + _render_quant(deep_level)
+            # 板块顺序按分析师晨报逻辑：结论（每日总结→量化仓位）→ 复盘（看盘→热力图→市场透视）
+            # → 环境框架（政策分析→政策深度→大 V 推演）→ 机会选股（板块机会→挖掘机）
+            # → 信息验证（金十→全网快讯）→ 附录验证（独立雷达→指标实验室→A+H 溢价→时序动量）
+            # → 量价 30 对（sina_ah）压到最后一张卡，作数据附录收尾。
             + _brief_card(deep_level)
+            + _render_quant(deep_level)
             + kanpan_card
-            + _render_ah(deep_level)
-            + _render_jin10(deep_level)
-            + _render_sina_ah(deep_level)
-            + _render_tsmom(deep_level)
-            + _render_sina_mcp(deep_level)
             + heatmap_card
+            + _render_sina_mcp(deep_level)
             + _policy_card(tight=deep_level < 2)
             + policy_deep_cards
-            + opportunities_card
-            + _render_indie_radar(deep_level)
             + _render_big_v(deep_level)
+            + opportunities_card
+            + _render_hk_radar(deep_level)
+            + _render_jin10(deep_level)
             + _news_card(per_source)
+            + _render_indie_radar(deep_level)
+            + _indicator_lab_card(deep_level, indicator)
+            + _render_ah(deep_level)
+            + _render_tsmom(deep_level)
+            + _render_sina_ah(deep_level)
             + f'<div style="margin:8px 0 0;color:{muted};font-size:10px;text-align:center;">数据仅供参考，不构成投资建议</div>'
             + f'<div style="margin:6px 0 0;padding:6px 4px 0;border-top:1px solid {rule};color:{ink};font-size:10px;text-align:center;font-weight:700;">{_esc(author)}</div>'
             + '</div>'
