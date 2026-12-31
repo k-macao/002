@@ -1321,13 +1321,23 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       if(!data||!data.ok||!(data.items||[]).length) return;
       const viaLabel=({mcp:'金十 MCP',newest:'公开快讯'})[data.via]||'金十数据';
       const asOf=String(data.as_of||'');
+      const summaries=Array.isArray(data.summaries)?data.summaries:[];
       if(pillEl){
-        pillEl.textContent=`${data.n||data.items.length} 条 · 截至 ${asOf.slice(11,16)||'—'} · ${viaLabel}`;
+        pillEl.textContent=summaries.length
+          ?`${data.n||data.items.length} 条 · ${summaries.length} 个主题 · 截至 ${asOf.slice(11,16)||'—'}`
+          :`${data.n||data.items.length} 条 · 截至 ${asOf.slice(11,16)||'—'} · ${viaLabel}`;
       }
       if(summaryEl){
-        summaryEl.innerHTML=`金十数据实时快讯流 <mark class="num">${data.n||data.items.length}</mark> 条`
-          +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}，来源 ${esc(viaLabel)}）。`
-          +`内容与时间原样透传，链接回指金十原文；空内容条目（VIP 锁定等）跳过不编造。`;
+        summaryEl.innerHTML=summaries.length
+          ?`金十数据实时快讯流 <mark class="num">${data.n||data.items.length}</mark> 条`
+            +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}），已按主题概括，只看数据本身的分主题总结，不贴原文、不挂链接；空内容条目（VIP 锁定等）跳过不编造。`
+          :`金十数据实时快讯流 <mark class="num">${data.n||data.items.length}</mark> 条`
+            +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}，来源 ${esc(viaLabel)}）。`
+            +`内容与时间原样透传，链接回指金十原文；空内容条目（VIP 锁定等）跳过不编造。`;
+      }
+      if(summaries.length){
+        list.innerHTML=summaries.map(g=>`<li class="radar-item"><b>${esc(g.theme)}</b> ${esc(g.summary)}</li>`).join('');
+        return;
       }
       const rows=data.items.slice(0,15).map(it=>{
         const hhmm=String(it.time||'').slice(11,16);

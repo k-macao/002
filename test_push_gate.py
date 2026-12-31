@@ -371,9 +371,12 @@ class PaginationTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         content = self.sent[0]["content"]
         self.assertIn('<span class="tag">金十快讯</span>', content)
-        self.assertIn("【金十测试快讯】", content)
-        self.assertIn("flash.jin10.com/detail/20261213142123490800", content)
-        self.assertIn("第二条快讯", content)
+        # 新口径：只渲染分主题概括，不贴原文、不挂链接
+        self.assertIn("其他动态", content)
+        self.assertIn("最新一条 14:21", content)
+        self.assertNotIn("【金十测试快讯】", content)
+        self.assertNotIn("flash.jin10.com", content)
+        self.assertNotIn("第二条快讯", content)
 
     def test_sina_card_flows_into_push(self):
         # SINA 开 + 夹具注入 → 推送正文带「新浪财经 · A+H 量价」与

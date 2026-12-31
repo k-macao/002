@@ -365,6 +365,18 @@ class Handler(SimpleHTTPRequestHandler):
                 report = jin10_feeds.flash_report()
             except Exception as error:
                 return self.send_json(HTTPStatus.OK, {"error": str(error)})
+            # 分主题概括随接口下发（页面只渲染概括：不贴原文、不挂链接）；
+            # 概括失败不影响 items 主数据，页面回退旧列表渲染。
+            if isinstance(report, dict) and report.get("ok") and report.get("items"):
+                try:
+                    report["summaries"] = [
+                        {"theme": g["theme"], "count": g["count"],
+                         "summary": g["summary"], "latest": g["latest"],
+                         "important": g["important"]}
+                        for g in sources.jin10_theme_summaries(report["items"], max_themes=6)
+                    ]
+                except Exception:                       # noqa: BLE001
+                    report["summaries"] = []
             return self.send_json(HTTPStatus.OK, report)
         if path == "/api/alphapilot":
             qs = parse_qs(query)

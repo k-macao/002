@@ -1472,6 +1472,82 @@ def _theme_hits(title: str, title_lower: str) -> frozenset:
                      if any(_kw_hit(title, title_lower, keyword) for keyword in keywords))
 
 
+_JIN10_OTHER_THEME = "其他动态"
+_JIN10_NUM_RX = re.compile(
+    r"[-+]?\d+(?:\.\d+)?\s*(?:%|％|个基点|亿美元|万亿美元|亿元|美元/桶|美元/盎司|元/吨|万吨|亿吨|点)")
+
+
+def _jin10_theme_of(content: str) -> tuple[str, list[str]]:
+    """单条快讯内容 → (主主题, 本条命中的关键词展示形)；无命中归「其他动态」。"""
+    low = content.lower()
+    best_label, best_kws, best_score = "", [], 0
+    for label, keywords in _THEMES:
+        hits = [kw for kw in keywords if _kw_hit(content, low, kw)]
+        if len(hits) > best_score:
+            best_label, best_kws, best_score = label, hits, len(hits)
+    if not best_label:
+        return _JIN10_OTHER_THEME, []
+    return best_label, best_kws
+
+
+def jin10_theme_summaries(items: list, max_themes: int = 6) -> list[dict]:
+    """金十快讯分主题概括：只读条目数据重组短句，不回显原文、不带链接、不造数。
+
+    每组一两句人话：主题 + 条数 + 最新时间 + 命中的关键词 + 多空方向
+    （`_direction` 计票）+ 条目里出现过的关键数字（正则提取，绝不推算）。
+    按条数降序、同数重要消息优先；超过 ``max_themes`` 的组截断。
+    """
+    groups: dict[str, dict] = {}
+    for entry in items or []:
+        if not isinstance(entry, dict):
+            continue
+        content = re.sub(r"<[^>]+>", " ", str(entry.get("content") or "")).strip()
+        if not content:
+            continue
+        label, kws = _jin10_theme_of(content)
+        slot = groups.setdefault(label, {"items": [], "kw_counts": {}})
+        slot["items"].append(entry)
+        for kw in kws:
+            shown = kw[:-1] if kw.endswith("*") else kw
+            slot["kw_counts"][shown] = slot["kw_counts"].get(shown, 0) + 1
+    out: list[dict] = []
+    for label, slot in groups.items():
+        members = slot["items"]
+        latest_stamp = max(str(m.get("time") or "") for m in members)
+        hhmm = latest_stamp[11:16] if len(latest_stamp) >= 16 else latest_stamp
+        direction = sum(_direction(str(m.get("content") or "")) for m in members)
+        mood = ("整体偏强" if direction > 0
+                else ("整体偏弱" if direction < 0 else "多空都有，没一边倒"))
+        text_all = re.sub(r"https?://\S+", " ",
+                          " ".join(str(m.get("content") or "") for m in members))
+        nums: list[str] = []
+        for hit in _JIN10_NUM_RX.findall(text_all):
+            num = re.sub(r"\s+", "", hit)
+            if num not in nums:
+                nums.append(num)
+            if len(nums) >= 3:
+                break
+        top_kws = [kw for kw, _ in
+                   sorted(slot["kw_counts"].items(), key=lambda kv: -kv[1])][:3]
+        parts = [f"{label}这边 {len(members)} 条" + (f"，最新一条 {hhmm}" if hhmm else "")]
+        if top_kws:
+            parts.append(f"主要说的是{'、'.join(top_kws)}")
+        parts.append(mood)
+        if nums:
+            parts.append(f"关键数 {'、'.join(nums)}")
+        important = any(m.get("important") for m in members)
+        if important:
+            parts.append("里面有重要消息")
+        out.append({
+            "theme": label, "count": len(members),
+            "summary": "。".join(parts) + "。",
+            "latest": hhmm, "latest_stamp": latest_stamp,
+            "important": important,
+        })
+    out.sort(key=lambda g: (g["count"], g["important"], g["latest_stamp"]), reverse=True)
+    return out[:max(1, max_themes)]
+
+
 # ═══════════════════════════════════════════════════════════════════
 # 研报栏目方案改进（2026-12-11）：借鉴 FinRobot / GPT-Researcher /
 # TradingAgents / ai-hedge-fund / STORM / FinRpt 的可迁移机制——
@@ -6779,46 +6855,34 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         )
 
     def _render_jin10(level: int) -> str:
-        """「金十快讯」独立栏目卡（jin10_feeds.flash_report，2026-12-13）。
+        """「金十快讯」主题速览卡（jin10_feeds.flash_report，2026-12-13 建；2026-12-31 改版）。
 
-        无报告 / ok=False / 无条目 → ""（整卡省略）；行数随容量档 3/6/10 收敛；
-        链接只用条目自带 url（缺 url 纯文本，绝不编造）；★ 与来源仅在条目
-        自带 important / source 字段时出现（MCP 侧无该字段则不标）。
+        只读条目数据分主题概括（``jin10_theme_summaries``）：不贴原文、不挂链接、
+        不显示来源尾巴；主题数随容量档 6/4/2 收敛。无报告 / ok=False / 无条目
+        或概括为空 → 整卡省略。``section#jin10Summary`` 受 meta_text 保护，
+        概括句不被分句规则切残（与 AI 风险点同口径）。
         """
         if not isinstance(jin10, dict) or not jin10.get("ok") \
                 or not (jin10.get("items") or []):
             return ""
-        items = jin10["items"]
-        limit = 3 if level <= 0 else (6 if level == 1 else 10)
-        via_label = {"mcp": "金十 MCP", "newest": "公开快讯"}.get(
-            str(jin10.get("via") or ""), "金十数据")
-        sub_bits = [f'{jin10.get("n") or len(items)} 条']
-        as_of = str(jin10.get("as_of") or "")
-        if len(as_of) >= 16:
-            sub_bits.append(f"截至 {as_of[11:16]}")
-        sub_bits.append(f"来源 {via_label}")
-        row_html = []
-        for entry in items[:limit]:
-            content = _trunc(str(entry.get("content") or ""), 88)
-            if not content:
-                continue
-            stamp = str(entry.get("time") or "")
-            hhmm = stamp[11:16] if len(stamp) >= 16 else stamp
-            star = "<b>★</b> " if entry.get("important") else ""
-            url = str(entry.get("url") or "").strip()
-            body = (f'<a href="{_esc(url)}" target="_blank" '
-                    f'rel="noopener noreferrer">{_esc(content)}</a>') if url \
-                else _esc(content)
-            src_bit = (f' <span style="color:{muted};font-size:10px;">'
-                       f'{_esc(str(entry.get("source")))}</span>') \
-                if entry.get("source") else ""
-            row_html.append(
-                f'<div class="ev">{star}<b>{_esc(hhmm)}</b> {body}{src_bit}</div>')
-        if not row_html:
+        max_themes = 2 if level <= 0 else (4 if level == 1 else 6)
+        groups = jin10_theme_summaries(jin10["items"], max_themes=max_themes)
+        if not groups:
             return ""
+        total = jin10.get("n") or len(jin10["items"])
+        latest_stamp = max(str(it.get("time") or "") for it in jin10["items"]
+                           if isinstance(it, dict))
+        hhmm = latest_stamp[11:16] if len(latest_stamp) >= 16 else latest_stamp
+        sub_bits = [f"{total} 条", f"{len(groups)} 个主题"]
+        if hhmm:
+            sub_bits.append(f"截至 {hhmm}")
+        rows = "".join(
+            f'<div class="jin10-sum"><b>{_esc(g["theme"])}</b> {_esc(g["summary"])}</div>'
+            for g in groups
+        )
         return (f'<div class="card"><div class="hdr"><span class="tag">金十快讯</span>'
                 f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
-                f'{"".join(row_html)}</div>')
+                f'<section id="jin10Summary">{rows}</section></div>')
 
     def _render_sina_ah(level: int) -> str:
         """新浪 A+H 量价：字符表格与周字符图；周/逐对 AI 必保，月季按档位。"""

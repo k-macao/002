@@ -141,11 +141,13 @@ PROTECT_RX = re.compile(r"(<script\b.*?</script>|<style\b.*?</style>)", re.S | r
 # - 指标实测：公式库 × 同花顺日K 的结果 / 解读 / 调研（推送卡，含「阈值」等库内规则词）。
 # - AI 风险点：k-macao/007 研报原文摘录（推送卡），行内「降级 / 未知」等词会被
 #   分句规则切成残句尾巴（「真实 ROIC 未知，可能推翻估值。」），整段保留原文。
+# - 金十主题速览：分主题概括句由条目数据重组（含关键词/数字），被分句规则
+#   切掉含「数据/口径」类子句会让概括缺胳膊少腿，整段保留。
 PROTECTED_SECTIONS = ("deaiSection", "humanizerSection")
-PROTECTED_IDS = ("quantActions", "indicatorLibSection", "indicatorLabSection", "aiRiskPoints")
+PROTECTED_IDS = ("quantActions", "indicatorLibSection", "indicatorLabSection", "aiRiskPoints", "jin10Summary")
 # 整体保护：<section id=…> 与 <details id=…> 两种容器都按 id 整段保留。
 PROTECTED_BLOCK_RX = re.compile(
-    r'<(section|details)\b[^>]*\bid="(?:deaiSection|humanizerSection|quantActions|indicatorLibSection|indicatorLabSection|aiRiskPoints)"[^>]*>.*?</\1>',
+    r'<(section|details)\b[^>]*\bid="(?:deaiSection|humanizerSection|quantActions|indicatorLibSection|indicatorLabSection|aiRiskPoints|jin10Summary)"[^>]*>.*?</\1>',
     re.S | re.I)
 
 

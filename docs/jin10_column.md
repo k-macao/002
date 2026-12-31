@@ -14,10 +14,10 @@
 
 - **条目口径**：`{time, content, url, title?, source?, important?}`，时间倒序原样透传不改写；
   **空内容条目（VIP 锁定等）直接跳过，不编造标题**；`title` 仅在与 `content` 并存时携带。
-- **链接**：MCP 侧用条目自带 `url`（`https://flash.jin10.com/detail/<id>`）；兜底侧由条目 `id`
-  构造同一形态 detail 链接——**数据内生映射**（探针实测同一条目 MCP 返回的正是该 URL），
-  无 id 时退回 `data.source_link`，再缺则纯文本（绝不编造 URL）。
-- **`★` / 来源标注**：仅当条目自带 `important` / `source` 字段时渲染（MCP 侧无此字段则不标）。
+- **渲染口径（2026-12-31 改版）**：数据内生 `url` 仍保留在接口 `items` 里，但页面与推送
+  **只渲染分主题概括**（`sources.jin10_theme_summaries`）：不贴原文、不挂链接、不标星、
+  不显示来源尾巴；重要性并入概括句（「里面有重要消息」）。概括只用条目内出现过的
+  关键词、方向词与数字重组短句，绝不推算补值。
 - 缓存：`flash_report()` 进程内 **300s**（快讯有时效性），失败同样入缓存；`clear_cache()` 供测试。
 - CLI：`python3 jin10_feeds.py --check [--json]`（0=成功，1=失败）。
 
@@ -25,16 +25,17 @@
 
 | 位置 | 行为 |
 |---|---|
-| 页面 | `index.html #jin10Section`（A+H 溢价看板与情绪热力图之间）+ `app.js` 拉 `api/jin10` 渲染最新 15 条（时间 + 正文 + 原文链接）；静态托管保留骨架与口径说明 |
-| 接口 | `GET /api/jin10` → `jin10_feeds.flash_report()`（模块内 300s 缓存） |
-| 推送卡 | `push_brief.main()` 预先 `flash_report()`（**`JIN10=0` 关闭**）→ `build_html(jin10=...)`，插在 **A+H 看板之后、情绪热力图之前**；行数随容量档 **3/6/10** 收敛；表头 sub 带 `N 条 · 截至 HH:MM · 来源 金十 MCP/公开快讯`（页脚口径会被 meta_text 剥掉，行数据不会） |
+| 页面 | `index.html #jin10Section`（A+H 溢价看板与情绪热力图之间）+ `app.js` 拉 `api/jin10` 渲染服务端分主题概括（`summaries`，最多 6 个主题；接口无概括时回退旧列表）；静态托管保留骨架与口径说明 |
+| 接口 | `GET /api/jin10` → `jin10_feeds.flash_report()`（模块内 300s 缓存）+ 附带 `summaries` 分主题概括（`sources.jin10_theme_summaries`） |
+| 推送卡 | `push_brief.main()` 预先 `flash_report()`（**`JIN10=0` 关闭**）→ `build_html(jin10=...)`，插在 **A+H 看板之后、情绪热力图之前**；分主题概括渲染，主题数随容量档 **6/4/2** 收敛；表头 sub 带 `N 条 · K 个主题 · 截至 HH:MM`；概括段 `section#jin10Summary` 受 meta_text 保护不被切残 |
 | workflow | `.github/workflows/daily-push.yml` 注入 `J10_TOKEN: ${{ secrets.j10_token }}` |
 
 ## 三、分页（与全站同一机制）
 
 栏目内容进推送全文后，**超单页上限（会员 98,000 / 免费 19,500）由既有
 `push_brief.paginate_content` 按顶层卡片边界自动切 N 页**（页眉「第 i/N 页」、
-标题带页码后缀）；单页装得下时行为逐字节不变。页面侧固定展示最新 15 条，无需分页。
+标题带页码后缀）；单页装得下时行为逐字节不变。
+页面侧渲染服务端下发的分主题概括（最多 6 个主题），无需分页。
 详见 `docs/ah_pairs.md` 第三节（分页机制）。
 
 ## 四、探针与契约实测
@@ -52,7 +53,7 @@
 | 文件 | 用例 |
 |---|---|
 | `test_jin10_feeds.py`（新，第 16 个门禁文件） | 11：兜底解析（detail 映射/source/important/VIP 用 title）、坏载荷、双失败错误链、MCP 成功（两跳 + Bearer）、RPC 错降级、HTTP/工具错、业务 status 降级、缓存复用/force/失败缓存、limit 夹取、CLI 退出码 |
-| `test_sources.py` `Jin10CardTest` | 5：无报告省略、行数据/链接/★/来源、兜底 via 标签、位置在热力图前、档位行数封顶 10/3 |
+| `test_sources.py` `Jin10SummaryTest` + `Jin10CardTest` | 分主题概括（组内计数/情绪/最新时间、数字只出条目、无套话）；卡不含原文/链接/星/来源尾巴、位置在热力图前、主题行数随容量档 6/4/2 收敛 |
 | `test_server.py` | 1：`GET /api/jin10` 形状契约（200 + ok/items/via/error；ok 时 via ∈ mcp/newest） |
 | `test_push_gate.py` | 1：`JIN10` 开 + 夹具 → 推送正文带金十快讯卡；两处 setUp 隔离 `JIN10=0` |
 
