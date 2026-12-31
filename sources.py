@@ -6283,6 +6283,7 @@ def build_html(
     ah: dict | None = None,
     jin10: dict | None = None,
     sina_mcp: dict | None = None,
+    retro_theme: dict | str | None = None,
 ) -> str:
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
 
@@ -6323,6 +6324,10 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     最后整段省略，保证推送始终在 PushPlus 字符上限内。
     抓取条数仍由 :func:`pushplus_quota` 统一控制，保证任何账号类型都能发出去、不被
     PushPlus 拒收。
+    ``retro_theme`` 为 ``retro_themes.THEMES`` 中的主题字典（或 slug / 编号）：
+    只覆盖装饰层 CSS，不改写任何可见内容；``None`` 保留原现代金融 App 样式。
+    推送链路（``push_brief.main`` / ``server.POST /api/run``）每次先随机选定一套，
+    再把同一套主题传给本次所有分页，避免一轮多页风格不一致。
     """
     quota_max_length, quota_items_per_source = pushplus_quota()
     if max_items_per_source is None:
@@ -6331,6 +6336,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         max_length = quota_max_length
 
     # 简洁金融 App 配色（参考截图）：白底、浅灰卡片、黑色粗体、柠檬绿点缀。
+    # Retro 主题不修改这份基底 CSS 的长度/内容，而是在渲染末尾注入
+    # 覆盖样式；容量测试、既有推送与直接调用 build_html 的行为保持不变。
     neon_green = "#b5e61d"   # 柠檬绿点缀：高亮 / 标签 / 进度条
     ink = "#111111"
     black = "#111111"
@@ -6341,6 +6348,15 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     gray_light = "#e4e4e4"
     up_text = "#5f8f00"      # 上涨：深柠檬绿（白底可读）
     danger_hi = "#767676"    # 下跌 / 承压：中性灰（单色点缀体系）
+
+    # 主题 CSS 由推送入口选定后传入；直接调用 build_html 且未传时保持原样式。
+    theme_css = ""
+    if retro_theme:
+        import retro_themes
+        if retro_theme is True:
+            retro_theme = retro_themes.random_theme()
+        theme_css = retro_themes.render_css(retro_theme)
+
     analysis = analyze_brief(brief)
     bigv = analysis.get("big_v") or analyze_big_v(brief)
     # 雷达：显式注入优先，其次按开关现抓（进程内 15 分钟内复用）
@@ -8106,7 +8122,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         policy_deep_cards = _render_policy_deep(deep_level) if deep_level > 0 else ""
         heatmap_card = _render_heatmap(deep_level)
         return (
-            f'{css}<div class="bg">'
+            f'{css}{theme_css}<div class="bg">'
             f'<div class="card-m">{seg_html}'
             f'<div class="cm-row"><div class="cm-body">'
             f'<div style="color:{muted};font-size:10px;margin-bottom:3px;">全网 AI 调研　/　境内 × 境外</div>'

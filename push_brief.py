@@ -27,6 +27,10 @@
     SKIP_HUMANIZER_CHECK=1   跳过文本去 AI 味闸门（测试/应急）
     HUMANIZER_FORCE=pass|block  强制放行/拦截（测试/应急）
     HUMANIZER_STRICT=1       改写后仍有未修复的强信号命中就拦截推送（退出码 6）
+    RETRO_THEME=random       每次推送随机套用 Retro Design System 的 53 套主题之一
+    RETRO_THEME=off          关闭随机主题，保留原现代金融 App 样式
+    RETRO_THEME=02-windows-95 / 2
+                             指定主题（slug 或编号，调试/回归用）
 
 推送前闸门顺序（与 server.py ``POST /api/run`` 完全一致）：
 ① 大盘数据新鲜度检查 → ② 敏感词快讯过滤 → ③ 去 AI 味·设计层（Hallmark）
@@ -63,6 +67,7 @@ from urllib.request import Request, urlopen
 import hallmark_deai
 import humanizer_zh
 import indie_radar
+import retro_themes
 import sensitive
 import signal_scorecard
 import sources
@@ -107,13 +112,14 @@ def collect_brief():
 def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                   review_line=None, quant=None, indicator=None, radar=None,
                   ah=None, jin10=None, sina_mcp=None,
-                  max_length=None):
+                  max_length=None, retro_theme=None):
     """渲染 HTML 简报。``brief`` 缺省时现场抓取；推送路径先过敏感词过滤再传入。
 
     ``review_line`` 为记分系统生成的「昨日复盘」行；``quant`` / ``indicator`` /
     ``radar`` / ``ah`` / ``jin10`` / ``sina_mcp`` 由 main 预先算好传入
     （同一进程只算一次），
     ``max_length`` 用于 ``PUSH_TIER=summary`` 摘要版口径。
+    ``retro_theme`` 为本次推送选定的 Retro 主题；缺省不覆盖原样式。
     """
     if brief is None:
         brief = collect_brief()
@@ -122,13 +128,13 @@ def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                               review_line=review_line, quant=quant,
                               indicator=indicator, radar=radar, ah=ah,
                               jin10=jin10, sina_mcp=sina_mcp,
-                              max_length=max_length)
+                              max_length=max_length, retro_theme=retro_theme)
 
 
 # 全量渲染的构建上限：分页在发送侧做，这里只防病态内容把构建拖垮。
 PUSH_BUILD_CAP = 600_000
-# 每页给页眉留的预算（实际页眉约 130 字符，留冗余避免装页后超限）。
-_PAGE_BANNER_BUDGET = 220
+# 每页给页眉留的预算（含 Retro 主题变量与长页眉；实际约 300 字符，留冗余避免装页后超限）。
+_PAGE_BANNER_BUDGET = 400
 
 
 def _top_level_blocks(body: str) -> list[str]:
@@ -258,8 +264,11 @@ def paginate_content(content: str, cap: int) -> list[str]:
     result = []
     for page_no, chunk in enumerate(pages, 1):
         banner = (
-            f'<div style="margin:0 0 6px;padding:5px 8px;border:1px dashed #b5b5b5;'
-            f'border-radius:6px;font-size:11px;color:#555;text-align:center;'
+            f'<div style="margin:0 0 6px;padding:5px 8px;'
+            f'border:1px dashed var(--rz-rule,#b5b5b5);'
+            f'border-radius:var(--rz-radius,6px);'
+            f'background:var(--rz-lift,#f4f4f4);font-size:11px;'
+            f'color:var(--rz-muted,#555);text-align:center;'
             f'font-weight:700;">八爪 AI·全景分析 · 第 {page_no}/{total} 页'
             f'（共 {total} 页，超长自动分页）</div>'
         )
@@ -444,6 +453,15 @@ def main():
         except Exception as error:
             print(f"新浪MCP取数跳过：{error}", flush=True)
 
+    # 每次推送只抽一次主题；同一轮多页、重试与去 AI 味改写都沿用这一套，
+    # 避免正文页和续页风格漂移。RETRO_THEME=off 可回退原现代金融样式。
+    retro_theme = retro_themes.theme_for_push()
+    if retro_theme:
+        print(f"视觉风格：Retro Design System · {retro_theme['name']} "
+              f"（{retro_theme['slug']}）", flush=True)
+    else:
+        print("视觉风格：原现代金融 App 样式（RETRO_THEME=off）", flush=True)
+
     # 完整版按 PUSH_BUILD_CAP 全量渲染（不再向容量收敛要空间），超单页上限时
     # 发送侧分页；PUSH_TIER=summary 仍按 12,000 收敛成单页。
     content = build_content(datetime.now(), review=review, brief=brief,
@@ -452,7 +470,8 @@ def main():
                             indicator=indicator_report, radar=radar_report,
                             ah=ah_report, jin10=jin10_report,
                             sina_mcp=sina_mcp_report,
-                            max_length=tier_max or PUSH_BUILD_CAP)
+                            max_length=tier_max or PUSH_BUILD_CAP,
+                            retro_theme=retro_theme)
 
     # ── 登记今日判断 + 落盘开篇历史 / 雷达轨迹（页面与明日推送只读）──
     try:

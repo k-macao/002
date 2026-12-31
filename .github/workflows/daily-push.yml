@@ -57,6 +57,9 @@ jobs:
           HUMANIZER_MODE: polish
           # HUMANIZER_STRICT: "1"
           # SKIP_HUMANIZER_CHECK: "1"
+          # 视觉风格：每次推送随机套用 Retro Design System 53 套主题之一；
+          # off=关闭，或填 slug / 编号（如 02-windows-95 / 2）指定。见 docs/retro_theme.md。
+          RETRO_THEME: random
           # 同花顺金融数据（可选）：配置后 AI 看盘量价维度附量比实测；未配置自动退回成交额环比口径。
           HITHINK_FINANCE_API_KEY: ${{ secrets.HITHINK_FINANCE_API_KEY }}
           # 金十数据独立栏目（可选）：配置后「金十快讯」卡走金十 MCP 开放平台；
