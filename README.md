@@ -16,6 +16,10 @@ python3 -m http.server 8080
 # 打开 http://localhost:8080
 ```
 
+## 公众号排版工作台
+
+管理页顶部「文」按钮或「公众号排版」卡片进入 `/wechat-formatter/`。集成 [mspringjade/wechat-formatter](https://github.com/mspringjade/wechat-formatter) 的 **72 套模板 / 6 大分类**与内联样式渲染，支持 Markdown 编辑、手机实时预览、字号 / 行高 / 留白微调、AI 一键结构排版、复制到公众号、Markdown 导入导出，以及上传图片并创建微信草稿。AI 排版默认复用 `DEEPSEEK_API_KEY`，也可在页面配置 OpenRouter / OpenAI / Anthropic；非 DeepSeek 服务优先浏览器直连，跨域失败才临时经服务端转发。微信 AppSecret 只存当前浏览器、同步时不落盘。完整说明、API 与 AGPL 源码构建方式见 `docs/wechat_formatter.md`。
+
 ## 页面与推送内容
 
 - 标题：**八爪 AI 全景分析**

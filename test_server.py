@@ -17,10 +17,12 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import push_brief
 
@@ -311,6 +313,148 @@ class ServerSmokeTest(unittest.TestCase):
         self.assertIn("dropped_count", data)
         self.assertIn("lexicon_size", data)
         self.assertGreater(data["lexicon_size"], 0)
+
+
+class WeChatFormatterEndpointTest(unittest.TestCase):
+    """公众号排版：静态工作台、状态、本地整理与同步接口。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.port = free_port()
+        cls.proc = start_server(cls.port)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=5)
+
+    def test_formatter_page_and_engine_are_served(self):
+        status, raw = request(self.base, "GET", "/wechat-formatter/")
+        self.assertEqual(status, 200)
+        self.assertIn("公众号排版", raw)
+        self.assertIn("engine.js", raw)
+        status, engine = request(self.base, "GET", "/wechat-formatter/engine.js")
+        self.assertEqual(status, 200)
+        self.assertGreater(len(engine), 50000)
+        self.assertIn("WeChatFormatterEngine", engine)
+
+    def test_formatter_status(self):
+        status, raw = request(self.base, "GET", "/api/wechat-format/status")
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["templates"], 72)
+        self.assertEqual(data["categories"], 6)
+        self.assertIn("deepseek", data["ai"]["providers"])
+        self.assertFalse(data["wechat"]["credentials_persisted"])
+
+    def test_local_format_endpoint(self):
+        status, raw = request(self.base, "POST", "/api/wechat-format/local",
+                              {"markdown": "# 标题\n### 跳级\n正文"},
+                              {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        data = json.loads(raw)
+        self.assertIn("## 跳级", data["markdown"])
+        self.assertIn("正文", data["markdown"])
+
+    def test_ai_endpoint_validates_input(self):
+        status, raw = request(self.base, "POST", "/api/wechat-format/ai", {},
+                              {"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        self.assertIn("Markdown", json.loads(raw)["error"])
+
+    def test_sync_requires_wechat_credentials(self):
+        status, raw = request(self.base, "POST", "/api/wechat/sync",
+                              {"html": "<p>正文</p>", "title": "测试"},
+                              {"Content-Type": "application/json"})
+        self.assertEqual(status, 400)
+        data = json.loads(raw)
+        self.assertFalse(data["success"])
+        self.assertIn("AppID", data["error"])
+
+    def test_sensitive_wechat_post_rejects_cross_origin(self):
+        status, raw = request(self.base, "POST", "/api/wechat/sync", {},
+                              {"Content-Type": "application/json",
+                               "Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertIn("跨站", json.loads(raw)["error"])
+
+
+class _FakeDeepSeekHandler(BaseHTTPRequestHandler):
+    """本地假模型：记录请求并回放 SSE，验证服务端真实流式代理。"""
+    seen = []
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length)
+        type(self).seen.append({
+            "path": self.path,
+            "authorization": self.headers.get("Authorization"),
+            "payload": json.loads(body.decode("utf-8")),
+        })
+        chunks = [
+            {"choices": [{"delta": {"content": "# 标题\n\n"}}]},
+            {"choices": [{"delta": {"content": "## 跳级\n\n正文"}}]},
+        ]
+        raw = b"".join(
+            b"data: " + json.dumps(item, ensure_ascii=False).encode("utf-8") + b"\n\n"
+            for item in chunks
+        ) + b"data: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
+class WeChatAiStreamingProxyTest(unittest.TestCase):
+    """DeepSeek Key 只在服务端使用，浏览器收到模型原始 SSE。"""
+
+    @classmethod
+    def setUpClass(cls):
+        _FakeDeepSeekHandler.seen = []
+        cls.upstream = ThreadingHTTPServer(("127.0.0.1", 0), _FakeDeepSeekHandler)
+        cls.upstream_thread = threading.Thread(target=cls.upstream.serve_forever, daemon=True)
+        cls.upstream_thread.start()
+        cls.port = free_port()
+        cls.proc = start_server(cls.port, {
+            "DEEPSEEK_API_KEY": "test-deepseek-secret",
+            "DEEPSEEK_API_BASE_URL": f"http://127.0.0.1:{cls.upstream.server_port}",
+            "WECHAT_FORMATTER_ALLOW_INSECURE_AI": "1",
+        })
+        cls.base = f"http://127.0.0.1:{cls.port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=5)
+        cls.upstream.shutdown()
+        cls.upstream.server_close()
+        cls.upstream_thread.join(timeout=2)
+
+    def test_deepseek_stream_uses_server_key_without_leaking_it(self):
+        status, raw = request(
+            self.base, "POST", "/api/wechat-format/ai",
+            {"markdown": "# 标题\n\n### 跳级\n\n正文", "provider_type": "deepseek"},
+            {"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("# 标题", raw)
+        self.assertIn("## 跳级", raw)
+        self.assertIn("data:", raw)
+        self.assertIn("[DONE]", raw)
+        self.assertNotIn("test-deepseek-secret", raw)
+        self.assertEqual(len(_FakeDeepSeekHandler.seen), 1)
+        seen = _FakeDeepSeekHandler.seen[0]
+        self.assertEqual(seen["path"], "/v1/chat/completions")
+        self.assertEqual(seen["authorization"], "Bearer test-deepseek-secret")
+        self.assertEqual(seen["payload"]["messages"][0]["role"], "system")
+        self.assertIn("绝不改写原文内容", seen["payload"]["messages"][0]["content"])
+        self.assertTrue(seen["payload"]["stream"])
 
 
 class MockedPushTest(unittest.TestCase):

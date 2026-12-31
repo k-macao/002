@@ -24,3 +24,6 @@ hk_radar_history.json.tmp
 # .github/workflows/policy-ledger.yml 生成，需要入库（静态页与接口都读它）。
 # 显式声明只是为了提醒：这个文件是数据，不是产物。
 !policy_ledger_cache.json
+
+# 前端构建依赖
+node_modules/

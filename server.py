@@ -36,6 +36,13 @@ GET  /api/search?q=...&count=10&need_content=0 全网搜索
 POST /api/search {"query": ..., "count": ...} 同上
 GET  /api/fetch?url=... / POST /api/fetch {"url": ...} 抓单页 Markdown 正文
 未配置 Key 时搜索/抓取返回 503，其余接口不受影响。
+
+公众号排版（WeChat Formatter 集成，页面 /wechat-formatter/）：
+GET  /api/wechat-format/status 引擎与 AI / 微信能力自检
+POST /api/wechat-format/ai {"markdown": ..., ...} 流式 AI 结构排版（DeepSeek 默认，兼容第三方 Provider）
+POST /api/wechat-format/local {"markdown": ...} 离线结构整理
+POST /api/wechat/sync {"html": ..., "config": ...} 转存图片、上传封面并创建公众号草稿
+POST /api/wechat/ip-diagnostic {"config": ...} 微信授权 / 出口 IP 白名单诊断
 """
 import json
 import os
@@ -59,6 +66,7 @@ import humanizer_zh
 import quant_daily
 import sensitive
 import sources
+import wechat_formatter
 
 ROOT = Path(__file__).resolve().parent
 # 推送地址可用环境变量覆盖，默认走真实 PushPlus；测试时指向本地假服务。
@@ -228,7 +236,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         # The UI and API can be placed behind a preview proxy without stale index.html.
-        self.send_header("Cache-Control", "no-store" if self.path in ("/", "/index.html") else "public, max-age=300")
+        # API 响应可能含账号配置状态，一律 no-store；静态资源保留短缓存。
+        no_store = self.path in ("/", "/index.html") or self.path.startswith("/api/")
+        self.send_header("Cache-Control", "no-store" if no_store else "public, max-age=300")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -499,6 +509,23 @@ class Handler(SimpleHTTPRequestHandler):
                 "provider": "deepseek-search", "results": items,
                 "diversity_note": sources.news_diversity_note(items),
             })
+        if path in ("/api/wechat-format/status", "/api/wechat/status"):
+            return self.send_json(HTTPStatus.OK, {
+                "ok": True,
+                "engine": "WeChat Formatter 0.6.6",
+                "templates": 72,
+                "categories": 6,
+                "ai": {
+                    "default_provider": "deepseek",
+                    "deepseek_configured": bool(os.environ.get("DEEPSEEK_API_KEY", "").strip()),
+                    "providers": list(wechat_formatter.AI_PROVIDERS),
+                },
+                "wechat": {
+                    "draft_sync": True,
+                    "credentials_persisted": False,
+                    "max_sync_images": wechat_formatter.MAX_SYNC_IMAGES,
+                },
+            })
         if path == "/api/fetch":
             # DeepSeek Fetch：抓单页 Markdown 正文（?url=...）。
             target = (parse_qs(query).get("url") or [""])[0].strip()
@@ -540,6 +567,80 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if path in ("/api/wechat-format/ai", "/api/wechat/ai-format",
+                    "/api/wechat-format/local", "/api/wechat/sync", "/api/wechat/draft",
+                    "/api/wechat/ip-diagnostic", "/api/wechat/ip"):
+            try:
+                request_size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                request_size = 0
+            small_json = path in ("/api/wechat-format/ai", "/api/wechat/ai-format",
+                                  "/api/wechat-format/local")
+            limit = 1024 * 1024 if small_json else 80 * 1024 * 1024
+            if request_size > limit:
+                return self.send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {
+                    "success": False, "error": "请求体过大，请减少图片或拆分文章"
+                })
+        if path in ("/api/wechat-format/ai", "/api/wechat/ai-format"):
+            body = self._read_json_body()
+            if not self._same_origin_or_local():
+                return self.send_json(HTTPStatus.FORBIDDEN, {"error": "拒绝跨站请求"})
+            markdown = body.get("markdown")
+            if not isinstance(markdown, str) or not markdown.strip():
+                return self.send_json(HTTPStatus.BAD_REQUEST, {"error": "请提供需要排版的 Markdown 内容"})
+            if len(markdown) > wechat_formatter.MAX_AI_INPUT_LENGTH:
+                return self.send_json(HTTPStatus.BAD_REQUEST, {
+                    "error": f"内容过长（{len(markdown)} 字符），请控制在 "
+                             f"{wechat_formatter.MAX_AI_INPUT_LENGTH} 字符以内"
+                })
+            try:
+                config = wechat_formatter.resolve_ai_config(body)
+                upstream = wechat_formatter.open_ai_stream(config, markdown)
+            except wechat_formatter.WeChatFormatterError as error:
+                return self.send_json(error.status, {"error": error.message, "code": error.code})
+            content_type = upstream.headers.get("content-type") or "text/event-stream; charset=utf-8"
+            return self.send_stream(upstream, content_type)
+        if path in ("/api/wechat/sync", "/api/wechat/draft"):
+            if not self._same_origin_or_local():
+                return self.send_json(HTTPStatus.FORBIDDEN, {"success": False, "error": "拒绝跨站请求"})
+            body = self._read_json_body()
+            try:
+                result = wechat_formatter.sync_wechat_draft(body)
+            except wechat_formatter.WeChatFormatterError as error:
+                return self.send_json(error.status, {
+                    "success": False, "error": error.message, "code": error.code
+                })
+            except Exception as error:  # noqa: BLE001 - 不向前端泄漏堆栈
+                print(f"WeChat sync error: {error}", flush=True)
+                return self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {
+                    "success": False, "error": "服务器异常", "details": "草稿同步失败"
+                })
+            status = HTTPStatus.OK if result.get("success") else HTTPStatus.BAD_REQUEST
+            if result.get("error") == "微信授权失败":
+                status = HTTPStatus.UNAUTHORIZED
+            return self.send_json(status, result)
+        if path in ("/api/wechat/ip-diagnostic", "/api/wechat/ip"):
+            if not self._same_origin_or_local():
+                return self.send_json(HTTPStatus.FORBIDDEN, {"success": False, "error": "拒绝跨站请求"})
+            try:
+                result = wechat_formatter.diagnose_wechat_ip(self._read_json_body())
+            except Exception as error:  # noqa: BLE001
+                print(f"WeChat IP diagnostic error: {error}", flush=True)
+                return self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {
+                    "success": False, "status": "error", "message": "诊断请求失败，请稍后重试"
+                })
+            status = HTTPStatus.OK if result.get("success") else HTTPStatus.BAD_REQUEST
+            return self.send_json(status, result)
+        if path == "/api/wechat-format/local":
+            body = self._read_json_body()
+            markdown = body.get("markdown")
+            if not isinstance(markdown, str):
+                return self.send_json(HTTPStatus.BAD_REQUEST, {"error": "缺少 markdown"})
+            if len(markdown) > wechat_formatter.MAX_AI_INPUT_LENGTH:
+                return self.send_json(HTTPStatus.BAD_REQUEST, {"error": "内容过长"})
+            return self.send_json(HTTPStatus.OK, {
+                "markdown": wechat_formatter.format_markdown_locally(markdown)
+            })
         if path == "/api/search":
             # DeepSeek 全网搜索（POST 版）：{"query": ..., "count": 10, "need_content": false}
             body = self._read_json_body()
@@ -722,6 +823,42 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(HTTPStatus.BAD_GATEWAY, {"message": f"PushPlus 请求失败：{error}"})
 
         return self.send_json(HTTPStatus.OK, {"message": "简报已推送至 PushPlus"})
+
+    def _same_origin_or_local(self) -> bool:
+        """浏览器跨站 POST 必须同源；无 Origin 的命令行/测试调用放行。"""
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True
+        try:
+            from urllib.parse import urlparse
+            origin_host = urlparse(origin).netloc.lower()
+        except ValueError:
+            return False
+        request_host = (self.headers.get("Host") or "").strip().lower()
+        forwarded_host = (self.headers.get("X-Forwarded-Host") or "").strip().lower()
+        return bool(origin_host) and origin_host in {request_host, forwarded_host}
+
+    def send_stream(self, upstream, content_type: str):
+        """透传模型 SSE/JSON 流；不落盘、不缓存，断流时由前端提示保留原文。"""
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("X-WeChat-Formatter-Stream", "raw-upstream")
+        self.end_headers()
+        try:
+            while True:
+                chunk = upstream.read(8192)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except Exception:
+            # 客户端中断或上游断流时无法再补发状态码；前端会保留原文。
+            pass
+        finally:
+            try:
+                upstream.close()
+            except Exception:
+                pass
 
     def send_text(self, status, body: str, content_type: str = "text/plain; charset=utf-8"):
         payload = body.encode("utf-8")

@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="八爪 AI 公众号排版：Markdown 转微信内联样式，72 套模板、AI 结构排版、实时预览、一键复制与草稿同步。" />
+  <meta name="theme-color" content="#f4f1e8" />
+  <title>公众号排版 · 八爪 AI</title>
+  <link rel="stylesheet" href="formatter.css?v=20261231" />
+</head>
+<body class="wf-body">
+  <header class="wf-topbar">
+    <div class="wf-brand-wrap">
+      <a class="wf-back" href="../" aria-label="返回八爪 AI 首页">←</a>
+      <div class="wf-brand">
+        <span class="wf-brand-mark" aria-hidden="true">🐙</span>
+        <div>
+          <strong>公众号排版</strong>
+          <small>WeChat Formatter · Markdown → 微信</small>
+        </div>
+      </div>
+    </div>
+    <div class="wf-top-actions">
+      <button type="button" class="wf-btn wf-btn-ghost wf-desktop-only" id="importMdBtn">导入 .md</button>
+      <button type="button" class="wf-btn wf-btn-ghost wf-desktop-only" id="exportMdBtn">导出</button>
+      <button type="button" class="wf-btn wf-btn-ghost" id="themeToggle" aria-label="切换深浅色">◐</button>
+      <button type="button" class="wf-btn wf-btn-sync" id="syncWechatBtn">同步草稿</button>
+      <button type="button" class="wf-btn wf-btn-primary" id="copyHtmlTop">复制到公众号</button>
+    </div>
+  </header>
+
+  <nav class="wf-mobile-tabs" aria-label="排版工作区">
+    <button type="button" class="is-active" data-mobile-pane="editor" role="tab" aria-selected="true">编辑</button>
+    <button type="button" data-mobile-pane="preview" role="tab" aria-selected="false">预览</button>
+    <button type="button" data-mobile-pane="settings" role="tab" aria-selected="false">模板与样式</button>
+  </nav>
+
+  <main class="wf-workspace" id="workspace">
+    <section class="wf-pane wf-editor-pane is-mobile-active" data-pane="editor" aria-label="Markdown 编辑器">
+      <div class="wf-pane-head">
+        <div class="wf-pane-title">
+          <span class="wf-pane-dot wf-dot-pink" aria-hidden="true"></span>
+          <h1>Markdown 编辑</h1>
+        </div>
+        <span class="wf-word-count" id="wordCount">0 字</span>
+      </div>
+
+      <div class="wf-toolbar" role="toolbar" aria-label="Markdown 格式工具">
+        <button type="button" data-md="h1" title="一级标题">H1</button>
+        <button type="button" data-md="h2" title="二级标题">H2</button>
+        <button type="button" data-md="h3" title="三级标题">H3</button>
+        <i aria-hidden="true"></i>
+        <button type="button" data-md="bold" title="加粗"><b>B</b></button>
+        <button type="button" data-md="italic" title="斜体"><em>I</em></button>
+        <button type="button" data-md="strike" title="删除线"><s>S</s></button>
+        <button type="button" data-md="highlight" title="高亮"> mark </button>
+        <button type="button" data-md="sup" title="上标">x²</button>
+        <button type="button" data-md="sub" title="下标">x₂</button>
+        <i aria-hidden="true"></i>
+        <button type="button" data-md="ul" title="无序列表">• List</button>
+        <button type="button" data-md="ol" title="有序列表">1. List</button>
+        <button type="button" data-md="quote" title="引用">Quote</button>
+        <button type="button" data-md="hr" title="分隔线">—</button>
+        <i aria-hidden="true"></i>
+        <button type="button" data-md="link" title="链接">Link</button>
+        <button type="button" data-md="image" title="插入图片">Image</button>
+        <button type="button" data-md="code" title="行内代码">&lt;/&gt;</button>
+        <button type="button" data-md="codeblock" title="代码块">{ }</button>
+        <button type="button" data-md="table" title="表格">Table</button>
+      </div>
+
+      <label class="wf-sr-only" for="markdownInput">Markdown 正文</label>
+      <textarea id="markdownInput" class="wf-editor" spellcheck="false" placeholder="在这里输入 Markdown，右侧实时预览微信排版…"></textarea>
+
+      <div class="wf-editor-foot">
+        <div class="wf-editor-actions">
+          <button type="button" class="wf-btn wf-btn-ai" id="aiFormatBtn">✦ AI 一键排版</button>
+          <button type="button" class="wf-btn wf-btn-ghost" id="localFormatBtn">本地整理</button>
+          <button type="button" class="wf-btn wf-btn-ghost" id="importQuantBtn">导入量化日报</button>
+          <button type="button" class="wf-btn wf-btn-ghost wf-ai-config-btn" id="aiConfigBtn">AI 设置</button>
+        </div>
+        <span class="wf-autosave" id="saveState">已自动保存</span>
+      </div>
+    </section>
+
+    <section class="wf-pane wf-preview-pane" data-pane="preview" aria-label="微信排版预览">
+      <div class="wf-pane-head wf-preview-head">
+        <div class="wf-pane-title">
+          <span class="wf-pane-dot wf-dot-green" aria-hidden="true"></span>
+          <h2>实时预览</h2>
+        </div>
+        <div class="wf-preview-tools">
+          <div class="wf-segmented" aria-label="预览宽度">
+            <button type="button" class="is-active" data-preview-width="375">手机</button>
+            <button type="button" data-preview-width="full">通栏</button>
+          </div>
+          <label class="wf-sync-scroll" title="同步滚动">
+            <input type="checkbox" id="syncScroll" />
+            <span>同步滚动</span>
+          </label>
+          <button type="button" class="wf-mini-btn" id="copyHtmlBtn">复制 HTML</button>
+        </div>
+      </div>
+
+      <div class="wf-preview-stage" id="previewStage">
+        <div class="wf-phone" id="phoneFrame">
+          <div class="wf-phone-status" aria-hidden="true">
+            <span>9:41</span>
+            <span class="wf-phone-notch"></span>
+            <span>● ᴡɪꜰɪ ▰</span>
+          </div>
+          <div class="wf-phone-title" aria-hidden="true">
+            <span>‹</span>
+            <b>公众号预览</b>
+            <span>•••</span>
+          </div>
+          <div class="wf-preview-scroll" id="previewScroll">
+            <div class="wf-preview-content" id="previewContent"></div>
+            <div class="wf-preview-empty" id="previewEmpty" hidden>输入 Markdown 后在这里预览</div>
+          </div>
+        </div>
+      </div>
+      <div class="wf-preview-foot">
+        <span id="currentTemplateLabel">新粗野风 · 莓果粉</span>
+        <span class="wf-wechat-safe">✓ 全内联样式 · 可直接粘贴</span>
+      </div>
+    </section>
+
+    <aside class="wf-pane wf-settings-pane" data-pane="settings" aria-label="模板与排版设置">
+      <section class="wf-settings-section wf-template-section">
+        <div class="wf-settings-head">
+          <h2>主题模板</h2>
+          <span class="wf-count-badge" id="templateCount">72 款</span>
+        </div>
+        <label class="wf-search">
+          <span aria-hidden="true">⌕</span>
+          <input type="search" id="templateSearch" placeholder="搜索模板名称" aria-label="搜索模板" />
+        </label>
+        <div class="wf-category-tabs" id="categoryTabs" role="tablist" aria-label="模板分类"></div>
+        <div class="wf-template-grid" id="templateGrid"></div>
+      </section>
+
+      <section class="wf-settings-section">
+        <div class="wf-settings-head">
+          <h2>排版微调</h2>
+          <button type="button" class="wf-text-btn" id="resetTweaks">重置</button>
+        </div>
+        <div class="wf-tweak-list">
+          <label class="wf-range-row">
+            <span><b>正文字号</b><output id="fontSizeOut">16px</output></span>
+            <input type="range" id="fontSize" min="14" max="20" step="1" value="16" />
+          </label>
+          <label class="wf-range-row">
+            <span><b>行高</b><output id="lineHeightOut">1.8</output></span>
+            <input type="range" id="lineHeight" min="1.4" max="2.4" step="0.1" value="1.8" />
+          </label>
+          <label class="wf-range-row">
+            <span><b>段落间距</b><output id="paragraphSpacingOut">16px</output></span>
+            <input type="range" id="paragraphSpacing" min="8" max="32" step="2" value="16" />
+          </label>
+          <label class="wf-range-row">
+            <span><b>字间距</b><output id="letterSpacingOut">0px</output></span>
+            <input type="range" id="letterSpacing" min="-0.5" max="2" step="0.1" value="0" />
+          </label>
+          <label class="wf-range-row">
+            <span><b>图片圆角</b><output id="imageRadiusOut">8px</output></span>
+            <input type="range" id="imageRadius" min="0" max="24" step="1" value="8" />
+          </label>
+          <div class="wf-padding-grid">
+            <label>上留白<input type="number" id="pagePaddingTop" min="0" max="48" value="16" /></label>
+            <label>右留白<input type="number" id="pagePaddingRight" min="0" max="48" value="16" /></label>
+            <label>下留白<input type="number" id="pagePaddingBottom" min="0" max="48" value="16" /></label>
+            <label>左留白<input type="number" id="pagePaddingLeft" min="0" max="48" value="16" /></label>
+          </div>
+          <label class="wf-color-row">
+            <span><b>主题色</b><small>覆盖模板默认配色</small></span>
+            <span class="wf-color-control"><input type="color" id="themeColor" value="#ff6f9f" /><code id="themeColorValue">#ff6f9f</code></span>
+          </label>
+          <label class="wf-select-row">
+            <span>一级标题对齐</span>
+            <select id="h1Layout"><option value="left">左对齐</option><option value="center" selected>居中</option><option value="right">右对齐</option></select>
+          </label>
+          <label class="wf-select-row">
+            <span>二级标题对齐</span>
+            <select id="h2Layout"><option value="left" selected>左对齐</option><option value="center">居中</option><option value="right">右对齐</option></select>
+          </label>
+          <label class="wf-check-row">
+            <span><b>首行缩进</b><small>正文段落首行缩进 2 字符</small></span>
+            <input type="checkbox" id="firstLineIndent" />
+          </label>
+        </div>
+      </section>
+
+      <section class="wf-settings-section wf-license-note">
+        <h2>关于引擎</h2>
+        <p>模板与渲染引擎来自 <a href="https://github.com/mspringjade/wechat-formatter" target="_blank" rel="noopener noreferrer">mspringjade/wechat-formatter</a> 0.6.6，<a href="LICENSE.txt" target="_blank" rel="noopener">AGPL-3.0</a>；Markdown 解析器 Marked 的 <a href="THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">MIT 许可</a>随包保留。AI 排版只调整结构，不改写事实。</p>
+      </section>
+    </aside>
+  </main>
+
+  <input type="file" id="markdownFile" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden />
+  <input type="file" id="imageFile" accept="image/*" hidden />
+  <div class="wf-toast" id="toast" role="status" aria-live="polite"></div>
+
+  <div class="wf-modal-backdrop" id="aiModal" hidden>
+    <section class="wf-modal" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
+      <header class="wf-modal-head">
+        <div><span class="wf-modal-kicker">AI FORMAT</span><h2 id="aiModalTitle">AI 排版设置</h2></div>
+        <button type="button" class="wf-close" data-close-modal="aiModal" aria-label="关闭">×</button>
+      </header>
+      <div class="wf-modal-body">
+        <label class="wf-field">
+          <span>模型服务</span>
+          <select id="aiProvider">
+            <option value="deepseek">DeepSeek（使用服务端配置）</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="openai">OpenAI / 兼容接口</option>
+            <option value="anthropic">Anthropic</option>
+          </select>
+        </label>
+        <label class="wf-field" id="aiBaseUrlField" hidden>
+          <span>API 地址</span>
+          <input type="url" id="aiBaseUrl" placeholder="https://api.openai.com/v1" autocomplete="off" />
+        </label>
+        <label class="wf-field" id="aiApiKeyField" hidden>
+          <span>API Key</span>
+          <input type="password" id="aiApiKey" placeholder="仅保存在当前浏览器" autocomplete="off" />
+        </label>
+        <label class="wf-field" id="aiModelField">
+          <span>模型名称</span>
+          <input type="text" id="aiModel" value="deepseek-chat" placeholder="deepseek-chat" autocomplete="off" />
+        </label>
+        <p class="wf-modal-note" id="aiConfigNote">DeepSeek 复用服务端 DEEPSEEK_API_KEY，无需在浏览器填写 Key。</p>
+        <p class="wf-modal-note">AI 只调整标题、空行、列表、加粗、引用和分隔线；不会主动改写事实。非 DeepSeek 服务优先由浏览器直连，跨域失败时才经本站临时转发。</p>
+      </div>
+      <footer class="wf-modal-foot">
+        <button type="button" class="wf-btn wf-btn-ghost" id="clearAiConfig">清除配置</button>
+        <span></span>
+        <button type="button" class="wf-btn wf-btn-ghost" data-close-modal="aiModal">取消</button>
+        <button type="button" class="wf-btn wf-btn-primary" id="saveAiConfig">保存并使用</button>
+      </footer>
+    </section>
+  </div>
+
+  <div class="wf-modal-backdrop" id="syncModal" hidden>
+    <section class="wf-modal wf-sync-modal" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+      <header class="wf-modal-head">
+        <div><span class="wf-modal-kicker">WECHAT DRAFT</span><h2 id="syncModalTitle">同步到公众号草稿箱</h2></div>
+        <button type="button" class="wf-close" data-close-modal="syncModal" aria-label="关闭">×</button>
+      </header>
+      <div class="wf-sync-tabs" role="tablist">
+        <button type="button" class="is-active" data-sync-tab="sync">同步设置</button>
+        <button type="button" data-sync-tab="config">公众号配置</button>
+      </div>
+      <div class="wf-modal-body">
+        <div data-sync-panel="sync">
+          <label class="wf-field"><span>文章标题</span><input type="text" id="wechatTitle" maxlength="64" placeholder="从第一个一级标题自动读取" /></label>
+          <label class="wf-field"><span>摘要</span><input type="text" id="wechatDigest" maxlength="120" placeholder="留空则取正文前 120 字" /></label>
+          <label class="wf-field">
+            <span>封面图</span>
+            <div class="wf-cover-row">
+              <div class="wf-cover-preview" id="coverPreview">默认封面</div>
+              <div class="wf-cover-inputs">
+                <input type="url" id="wechatCover" placeholder="图片 URL，留空使用正文首图" />
+                <button type="button" class="wf-btn wf-btn-ghost" id="uploadCoverBtn">上传本地封面</button>
+                <input type="file" id="coverFile" accept="image/*" hidden />
+              </div>
+            </div>
+          </label>
+          <div class="wf-sync-status" id="syncStatus" role="status">同步前会先上传正文图片并替换为微信图床地址。</div>
+          <div class="wf-ip-result" id="ipResult" hidden></div>
+        </div>
+        <div data-sync-panel="config" hidden>
+          <label class="wf-field"><span>AppID</span><input type="text" id="wechatAppId" autocomplete="off" placeholder="公众号开发配置中的 AppID" /></label>
+          <label class="wf-field"><span>AppSecret</span><input type="password" id="wechatAppSecret" autocomplete="off" placeholder="仅保存在当前浏览器" /></label>
+          <label class="wf-field"><span>作者</span><input type="text" id="wechatAuthor" maxlength="32" placeholder="可选" /></label>
+          <p class="wf-modal-note">AppID / AppSecret 保存在当前浏览器 localStorage；同步时仅经本站内存转发给微信，服务端不持久化。请勿在公共设备保存。</p>
+          <p class="wf-modal-note">微信要求服务器出口 IP 在公众号后台白名单中。可先执行连接诊断获取需要放行的 IP。</p>
+          <button type="button" class="wf-btn wf-btn-ghost" id="diagnoseIpBtn">诊断出口 IP</button>
+          <button type="button" class="wf-btn wf-btn-ghost" id="saveWechatConfig">保存配置</button>
+        </div>
+      </div>
+      <footer class="wf-modal-foot">
+        <span class="wf-draft-note">只创建草稿，不会直接群发</span>
+        <span></span>
+        <button type="button" class="wf-btn wf-btn-ghost" data-close-modal="syncModal">取消</button>
+        <button type="button" class="wf-btn wf-btn-sync" id="confirmSyncBtn">创建公众号草稿</button>
+      </footer>
+    </section>
+  </div>
+
+  <script src="engine.js"></script>
+  <script src="formatter.js?v=20261231"></script>
+</body>
+</html>
