@@ -364,6 +364,50 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(ah["sina_sides"], 0)
         self.assertEqual(ah["complete_pairs"], 30)
 
+    def test_real_http_get_json_builds_url_and_parses(self):
+        """回归：真实 _http_get_json（非注入桩）必须能拼参数并解析响应。
+
+        2026-12-31 生产事故：_http_get_json 用 urlencode 却未 import，公开源
+        兜底每侧抛 NameError、量价 30 对整卡缺席；既有兜底用例全程桩 GET_JSON
+        故未检出。此用例只桩 urlopen，走真实 _http_get_json/_fetch_public_side。
+        """
+        import json as _json
+
+        payload = em_kline_payload(140)
+        seen = {}
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return _json.dumps(payload).encode("utf-8")
+
+        def fake_urlopen(req, timeout=None):
+            seen["url"] = req.full_url
+            return _Resp()
+
+        orig_urlopen = m.urlopen
+        try:
+            m.urlopen = fake_urlopen
+            data = m._http_get_json(m.EM_KLINE_URL,
+                                    {"secid": "116.01398", "klt": 101})
+            m.GET_JSON = m._http_get_json
+            side = m._fetch_public_side({"tx": "sh601398", "h": "01398.HK"}, "h")
+        finally:
+            m.urlopen = orig_urlopen
+            m.GET_JSON = self._orig_get
+        self.assertIn("secid=116.01398", seen["url"])
+        self.assertIn("klt=101", seen["url"])
+        self.assertEqual(len(((data.get("data") or {}).get("klines") or [])), 140)
+        self.assertEqual(side["source"], "东方财富")
+        self.assertEqual(side["symbol"], "01398")
+        self.assertTrue(side["week"] and side["month"] and side["quarter"])
+        self.assertIn("secid=116.01398", seen["url"])
+
     def test_parse_em_kline_and_secid(self):
         bars = m._parse_em_kline(em_kline_payload(10))
         self.assertEqual(len(bars), 10)
