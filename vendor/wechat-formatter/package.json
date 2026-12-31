@@ -1,0 +1,16 @@
+{
+  "name": "bazhua-wechat-formatter-engine",
+  "version": "0.6.6-integrated.1",
+  "private": true,
+  "description": "AGPL-3.0 WeChat Formatter template engine bundled for the Bazhua AI static frontend.",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "marked": "17.0.6"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.5"
+  }
+}

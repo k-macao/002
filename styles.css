@@ -1783,3 +1783,20 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
 .hk-radar-srcs a {
   text-decoration: underline;
 }
+
+/* 公众号排版入口（独立工作台在 /wechat-formatter/） */
+.pixel-link-btn { text-decoration: none; font-weight: 900; font-size: 13px; }
+.wf-entry-card { display: grid; gap: 10px; }
+.wf-entry-lead { margin: 0; color: var(--ink-soft); font-size: 11px; line-height: 1.7; }
+.wf-entry-features { display: flex; flex-wrap: wrap; gap: 6px; }
+.wf-entry-features span {
+  border: 1px solid var(--line);
+  background: var(--paper-lift);
+  border-radius: 999px;
+  padding: 3px 8px;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 700;
+}
+.wf-entry-actions { display: flex; }
+.wf-entry-link { text-decoration: none; width: 100%; }
