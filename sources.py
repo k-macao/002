@@ -1437,6 +1437,17 @@ _BEARISH_EN = ["plunge*", "slump*", "tumble*", "drop*", "fall*", "fell", "sink*"
                "downgrade*", "slash*", "loss", "losses", "decline*", "weak*", "fear*", "turmoil"]
 
 
+# 研报风险点准入：只放行完整、独立、带风险语义的句子；机构风险信号与 007 源码兜底共用。
+_RESEARCH_RISK_RX = re.compile(
+    r"风险|下调|减持|卖出|中性|谨慎|承压|回调|利空|透支|闪失|兑现|否决|未知|"
+    r"对账|分歧|脆弱|软肋|观望|预警|亏损|违约|制裁|管制|调查|诉讼|波动|回撤|"
+    r"恶化|不可证伪|下行|downgrade|underweight|sell|neutral|risk|warn", re.I)
+_RESEARCH_NARRATIVE_RX = re.compile(
+    r"^(先把防线|翻开这周|说起来|坦白讲|从样本冷暖|在多数情况下|"
+    r"凡是机构|一旦利率|这种一致)")
+_RESEARCH_INTERNAL_RX = re.compile(r"skill\s*纪律|Gap\s*表|脚本综合区间|启动正式深度覆盖")
+
+
 def _kw_hit(title: str, title_lower: str, keyword: str) -> bool:
     """主题 / 多空关键词命中：中文按子串（原文），ASCII 按单词边界（小写，末尾 * 允许后缀）。"""
     _kw, is_ascii, _rx = _kw_form(keyword)
@@ -6556,15 +6567,32 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         )
         headers = {"User-Agent": "002-brief-bot/1.0", "Accept": "application/vnd.github+json"}
 
+        risk_term_rx = _RESEARCH_RISK_RX
+        narrative_rx = _RESEARCH_NARRATIVE_RX
+
         def _risk_line_ok(cleaned: str) -> bool:
-            """风险点原文行准入：正经句子才进卡；演示/示例脚手架与纯标题跳过。"""
+            """风险点原文行准入：只留完整、独立、带风险语义的句子。
+
+            007 源码里的 ``risk_lines`` 同时有引子（以「：」结尾）、评论尾巴
+            （「在多数情况下……」）和互斥分支文案；直接整段搬进推送会出现
+            “半句话 + 不相关评论”。这里只放行完整风险句。
+            """
             s = (cleaned or "").strip()
             low = s.lower()
-            if len(s) < 10 or len(s) > 240:
+            if len(s) < 10 or len(s) > 240 or "\n" in s:
+                return False
+            # 风险点必须是完整句子，不是“标题 + 冒号”或流程/动作规则。
+            if not re.search(r"[。！？.!?][\"'”’）)\]]*$", s):
                 return False
             if any(k in s for k in ("演示", "示例", "占位")) or "mock" in low or "demo" in low:
                 return False
-            if not any(p in s for p in ("。", "！", "？", "：", ":")) and len(s) < 30:
+            if s.startswith("#") or " = [" in s or '": "' in s:
+                return False
+            if narrative_rx.match(s) or _RESEARCH_INTERNAL_RX.search(s):
+                return False
+            if "→" in s or "->" in s:
+                return False
+            if not risk_term_rx.search(s):
                 return False
             return True
 
@@ -6597,7 +6625,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 return None
 
             def _clean(s: str) -> str:
-                return s.strip().strip("\"' ,;()[]").strip()
+                return s.strip().strip("\"' ,;()[]").replace("**", "").strip()
 
             def _consider(node):
                 s = _const_str(node) or _joined_tail(node)
@@ -6653,42 +6681,37 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             return found
 
         def _extract_risk_points(src_text: str) -> list[str]:
-            # 主路 AST 精确提取（与 007 源码结构同口径）；解析失败/无 risk_lines 走文本兜底
+            # 主路 AST 精确提取（与 007 源码结构同口径）；解析失败直接返回空，
+            # 不从损坏源码里猜句子。
             try:
                 tree = ast.parse(src_text)
             except Exception:
-                tree = None
-            if tree is not None:
-                ast_lines = _ast_risk_lines(tree)
-                if ast_lines:
-                    return ast_lines[:4]
+                return []
+            ast_lines = _ast_risk_lines(tree)
+            if ast_lines:
+                return ast_lines[:4]
+            # 无 risk_lines 变量时（如 equity 九章），只取列表里的字符串字面量；
+            # 绝不扫整行源码，避免把 neg_words / summary / risk_lines 赋值语句
+            # 这类代码残片当成风险点。
             risks: list[str] = []
             seen: set[str] = set()
-            for raw_ln in src_text.splitlines():
-                s = raw_ln.strip()
-                if not s or s.startswith(("#!", "import ", "from ", "def ", "class ",
-                                          "check(", "assert", "print(", "return ",
-                                          "if ", "elif ", "while ", "raise ", "yield ")):
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Assign)
+                        and isinstance(node.value, (ast.List, ast.Tuple))):
                     continue
-                if not any(k in s for k in ("风险", "最大风险", "反方论证", "Pre-mortem", "事前风险")):
-                    continue
-                cleaned = s.strip("\"' ,;()[]")
-                cleaned = cleaned.replace("f\"", "").replace("f'", "").replace("> - ", "").replace("### ", "")
-                cleaned = cleaned.lstrip("-•*0123456789. ").strip()
-                # 跳过模板字段行（字面 \\n / + 开头清单）与纯章节标题，只留正文风险句
-                if "\\n" in cleaned or cleaned.startswith("+"):
-                    continue
-                if re.match(r"^[一二三四五六七八九十]+、", cleaned):
-                    continue
-                cleaned = cleaned.replace("**", "")
-                if not _risk_line_ok(cleaned):
-                    continue
-                if cleaned in seen:
-                    continue
-                seen.add(cleaned)
-                risks.append(cleaned)
-                if len(risks) >= 3:
-                    break
+                for elt in node.value.elts:
+                    if not (isinstance(elt, ast.Constant)
+                            and isinstance(elt.value, str)):
+                        continue
+                    cleaned = str(elt.value).strip().strip("\"' ,;()[]")
+                    cleaned = re.sub(r"^(?:[-+•*>]+\s*|\d+[.、]\s*)+", "",
+                                     cleaned.replace("**", "").strip())
+                    if not _risk_line_ok(cleaned) or cleaned in seen:
+                        continue
+                    seen.add(cleaned)
+                    risks.append(cleaned)
+                    if len(risks) >= 4:
+                        return risks
             return risks
 
         def _extract_highlight(src_text: str) -> str:
@@ -6774,6 +6797,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         )
         generic_kws = ("研报", "研究报告", "目标价", "评级", "路演", "直播", "视频", "深度文章", "投行")
         matched: list[dict] = []
+        risk_news: list[dict] = []
         seen_titles: set[str] = set()
         raw_sources = brief.get("sources") if isinstance(brief, dict) else None
         if isinstance(raw_sources, dict):
@@ -6783,6 +6807,10 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 (s.get("name", "") if isinstance(s, dict) else "", s.get("items", []) if isinstance(s, dict) else [])
                 for s in raw_sources
             )
+        elif isinstance(brief, dict):
+            # collect_all() 的真实形状就是 {source_name: [item, ...]}；
+            # 只读 brief["sources"] 会让机构交叉验证与风险信号永远拿不到当日标题。
+            iter_groups = brief.items()
         else:
             iter_groups = ()
 
@@ -6811,39 +6839,60 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                     kind = "视频/直播"
                 else:
                     kind = "新闻/文章"
-                matched.append({
+                entry = {
                     "title": t,
                     "url": str(it.get("url") or "").strip(),
                     "source": str(it.get("source") or src_name or "").strip(),
                     "kind": kind,
                     "inst": hit_inst or "机构/媒体",
                     "focus": hit_focus,
-                })
-                if len(matched) >= 8:
-                    break
-            if len(matched) >= 8:
-                break
+                }
+                if len(matched) < 8:
+                    matched.append(entry)
+                # 007 的 risk_hits 在运行时由实时研报生成，源码里读不到；
+                # 用当日同一批机构/研报标题重建真实风险信号，避免拿源码模板句充数。
+                if len(risk_news) < 6 and (
+                        _direction(t) < 0 or _RESEARCH_RISK_RX.search(t)):
+                    risk_news.append(entry)
 
         repo_meta = _fetch_007_research_meta()
-        repo_risks = [
+        # 只有三份 007 源码都成功读取且确实无风险句时，才能说“本轮均未筛出”；
+        # 部分文件失败属于降级，不能把残缺结果说成完整结论。
+        repo_complete = bool(repo_meta) and all(
+            r.get("date") == "main" for r in repo_meta)
+        repo_risks = list(dict.fromkeys(
             pt
             for r in repo_meta
             for pt in (r.get("risks") or [])
-        ]
+        ))
+        risk_points: list[str] = []
+        for entry in risk_news:
+            inst = entry.get("inst") or ""
+            title = entry.get("title") or ""
+            short = inst.split()[0] if inst else ""
+            prefix = f"{short}：" if short and inst != "机构/媒体" and short not in title else ""
+            risk_points.append(prefix + title)
+        if not risk_points:
+            risk_points = repo_risks[:6]
         digest = "AI 风险点"
-        if repo_risks:
+        if risk_points:
             ai_risk_html = "".join(
                 f'<div style="margin-top:3px;">• <span style="color:{ink};">{_esc(pt)}</span></div>'
-                for pt in repo_risks[:6]
+                for pt in risk_points[:6]
             )
         else:
+            empty_text = ("本轮 007 研报与当日机构新闻均未筛出明确风险点。"
+                          if repo_complete else
+                          "当前暂未从 k-macao/007 拉取到 AI 风险点原文。")
             ai_risk_html = (
                 f'<div style="margin-top:3px;color:{muted};">'
-                f'• 当前暂未从 k-macao/007 拉取到 AI 风险点原文。'
+                f'• {_esc(empty_text)}'
                 f'</div>'
             )
         if tight:
-            first_pt = repo_risks[0] if repo_risks else "暂未拉取到 k-macao/007 AI 风险点原文"
+            first_pt = (risk_points[0] if risk_points else
+                        ("本轮未筛出明确风险点" if repo_complete else
+                         "暂未拉取到 k-macao/007 AI 风险点原文"))
             if len(first_pt) > 40:      # 收敛档只留首行截断版，守住容量收敛目标
                 first_pt = first_pt[:40].rstrip("，；、： ") + "…"
             return (
