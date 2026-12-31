@@ -130,6 +130,16 @@ class ElementTest(unittest.TestCase):
         self.assertIn("阈值设为 ±30", cleaned)
         self.assertNotIn("该被删掉", cleaned)
 
+    def test_ai_risk_points_section_is_protected(self):
+        # 推送卡「AI 风险点」按 id 整段保护：007 原文行含「降级/未知」，
+        # 未保护时分句规则会把它切成残句尾巴（「可能推翻估值。」）
+        html = ('<section id="aiRiskPoints"><div>• 数据降级风险：当前财务为演示假设，'
+                '真实 ROIC 应计质量未知，可能推翻估值。</div></section>'
+                '<div class="ev">采集口径：实测 1 项</div>')
+        cleaned, _ = mt.strip_meta_html(html)
+        self.assertIn("数据降级风险：当前财务为演示假设，真实 ROIC 应计质量未知，可能推翻估值。", cleaned)
+        self.assertNotIn("采集口径", cleaned)
+
     def test_idempotent(self):
         html = ('<div class="card"><div class="ev">· 采集口径：实测 1 项</div>'
                 '<div class="txt">涨停 77 家</div></div>')

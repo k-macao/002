@@ -45,10 +45,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 COLUMN_NAME = "挖掘机技术哪家强？"
-DISCLAIMER = (
-    "每次整理，不构成投资建议；价格优先实时行情并标注，"
-    "取不到用快照并标「非实时」；其余引自来源，不推算补值。"
-)
+DISCLAIMER = "信号整理，不构成投资建议；无实时价用快照（非实时），不补造数值。"
 
 # 栏目级时间节点：按当日动态计算，不再硬编码（避免每次推送停在旧日期）。
 # 标的级 price_ref / ytd_ref 是引用真实来源的研究快照：价格行会先被实时行情刷新

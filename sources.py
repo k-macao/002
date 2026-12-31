@@ -6638,18 +6638,20 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         if tight:
             first_pt = repo_risks[0] if repo_risks else "暂未拉取到 k-macao/007 AI 风险点原文"
             return (
-                f'<div style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
+                f'<section id="aiRiskPoints" style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
                 f'font-size:11px;line-height:1.5;color:{ink};">'
-                f'<b>研报 ai 分析 · {digest}：</b>{_esc(first_pt)}'
-                f'</div>'
+                f'<b>{digest}：</b>{_esc(first_pt)}'
+                f'</section>'
             )
+        # section + id=aiRiskPoints：meta_text 整段保护（007 原文行含「降级/未知」，
+        # 被分句规则过滤会切成残句尾巴），与指标实测同口径。
         return (
-            f'<div style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
+            f'<section id="aiRiskPoints" style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'
             f'<div style="font-weight:700;margin-bottom:4px;color:{ink};">研报 ai 分析</div>'
             f'<div style="font-weight:600;color:{ink};margin-bottom:2px;">{digest}</div>'
             + ai_risk_html
-            + f'</div>'
+            + f'</section>'
         )
 
     def _policy_card(tight: bool = False) -> str:
