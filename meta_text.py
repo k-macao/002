@@ -422,7 +422,8 @@ _JS_SWEEP = r"""
   var ANY = new RegExp('(?:' + SENTENCE.source + ')|(?:' + CLAUSE.source + ')');
   var SPLIT = /(?<=[。；！？])/;
   var CLS = /(?<=[，,　])/;
-  var PROTECT = { deaiSection: 1, humanizerSection: 1, quantActions: 1, indicatorLibSection: 1 };
+  // 金十快讯为全量全文阅读：条目正文必须原样保留，不做说明类过滤。
+  var PROTECT = { deaiSection: 1, humanizerSection: 1, quantActions: 1, indicatorLibSection: 1, jin10Section: 1 };
   var META_BLOCKS = '[data-meta], .insight-foot, .quant-notice, .bigv-notice, .group-note,' +
                     ' .note, .foot, .hint, .ev, .ftr, .sub, .quant-dim-note, small, summary,' +
                     ' li, p';
