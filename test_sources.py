@@ -461,7 +461,7 @@ class Repo007RiskPointsTest(unittest.TestCase):
             '    "+ 强报可信度等级 + 最大风险\\\\n",\n'
             '    "九、投资结论、反方论证与仓位",\n'
             '    f"> - **最大风险**：把演示估值当作已审计结论；或忽视治理否决项。",\n'
-            '    "2. **需求放缓风险**：终端需求一旦走弱，订单与排产将跟着回落，库存压力会迅速抬升。",\n'
+            '    "1. **数据降级风险**：当前财务为演示假设，真实 ROIC 应计质量未知，可能推翻估值。",\n'
             ']\n'
         ),
     }
@@ -499,7 +499,9 @@ class Repo007RiskPointsTest(unittest.TestCase):
         self.assertIn("测试风险点甲", out)
         self.assertIn("测试风险点乙", out)
         self.assertIn("最大风险：把演示估值当作已审计结论", out)
-        self.assertIn("需求放缓风险：终端需求一旦走弱", out)
+        # 含「降级/未知」的原文行整句保留：section#aiRiskPoints 受 meta_text 保护，
+        # 不再被分句规则切成残句尾巴（「可能推翻估值。」）
+        self.assertIn("数据降级风险：当前财务为演示假设，真实 ROIC 应计质量未知，可能推翻估值。", out)
         self.assertNotIn("当前暂未从 k-macao/007 拉取到", out)
         self.assertNotIn("九、投资结论、反方论证与仓位", out)   # 纯章节标题被过滤
         # 主路 raw 直连（免 API 限流），三文件各一次
@@ -2455,7 +2457,7 @@ class IndieRadarCardTest(_NewsCardOn, unittest.TestCase):
         self.assertIs(sources.analyze_indie_radar(signals=[{}]), report)
 
 
-class AshareReviewTest(unittest.TestCase):
+class AshareReviewTest(_HeatmapOn, unittest.TestCase):
     """最新 A 股六维度复盘：内容策略、数据解析、复盘日选取、离线兜底与 HTML 渲染。"""
 
     CANDLE = ("2026-08-27,3911.89,3956.57,3958.03,3909.31,516777549,"
@@ -2776,6 +2778,7 @@ class MarketFreshnessTest(unittest.TestCase):
     EXPECTED = "2026-08-31"
 
     def setUp(self):
+        super().setUp()
         self._orig_klines = sources._fetch_ashare_klines
         self._orig_pools = sources._fetch_ashare_pools
         # 涨停/跌停池与网络无关：注入空结果即可。
@@ -2786,6 +2789,7 @@ class MarketFreshnessTest(unittest.TestCase):
         sources._fetch_ashare_klines = self._orig_klines
         sources._fetch_ashare_pools = self._orig_pools
         os.environ.pop("MARKET_FRESHNESS_FORCE", None)
+        super().tearDown()
 
     def _klines(self, *dates):
         """构造四大指数的日 K：{指数名: {日期: candle}}。"""
@@ -2918,13 +2922,15 @@ class IndicatorLabPushTest(FakeHithinkMixin, _NewsCardOn, unittest.TestCase):
         self.assertNotIn('<span class="tag">指标公式库</span>', out)
         self.assertNotIn('class="fx-formula-name"', out)
 
-    def test_card_sits_between_bigv_and_news(self):
+    def test_card_sits_at_top_before_bigv_and_news(self):
+        # 现设计：「指标实测」与「挖掘机技术哪家强？」放最开头（_render_full 口径），
+        # 大 V 分析与全网快讯在后——旧「大V → 指标实测 → 快讯」顺序已变更。
         out = sources.build_html(self._brief(), **self._kanpan())
         i_big = out.index('tag">大 V 分析')
         i_lab = out.index('<span class="tag">指标实测</span>')
         i_news = out.index('<span class="tag">全网快讯</span>')
-        self.assertTrue(i_big < i_lab < i_news,
-                        f"顺序应为 大V → 指标实测 → 全网快讯，实际 {i_big} {i_lab} {i_news}")
+        self.assertTrue(i_lab < i_big < i_news,
+                        f"顺序应为 指标实测（置顶）→ 大V → 全网快讯，实际 {i_big} {i_lab} {i_news}")
 
     def test_capacity_gates_level(self):
         # 容量档 0：整段让位（免费额度挤不下时的收敛口径）
@@ -3159,11 +3165,12 @@ class QualityMetricsTests(unittest.TestCase):
                 self.assertTrue(ev.get("source"))
 
 
-class HithinkCoverageTest(unittest.TestCase):
+class HithinkCoverageTest(_HeatmapOn, unittest.TestCase):
     """同花顺数据覆盖审查落地（docs/hithink_coverage.md）：
     看盘维度③ 涨停池尾注与兜底、热力图「市场热度」渲染与无 key 降级。"""
 
     def setUp(self):
+        super().setUp()
         # 清同花顺扩展缓存：夹具结果不能跨用例串味（与雷达缓存同款的隔离手法）
         sources._HITHINK_CACHE.update(
             {"stats_at": 0.0, "stats_done": False, "stats": None,
@@ -3179,6 +3186,7 @@ class HithinkCoverageTest(unittest.TestCase):
              "val_at": 0.0, "val_done": False, "val": None,
              "ano_at": 0.0, "ano_done": False, "ano": None,
              "dt_at": 0.0, "dt_done": False, "dt": None})
+        super().tearDown()
 
     # ---------- 看盘 breadth × limit_stats ----------
     def test_breadth_tail_with_limit_stats(self):
@@ -3358,7 +3366,7 @@ class HithinkCoverageTest(unittest.TestCase):
         self.assertNotIn("龙虎榜佐证", out2)
 
 
-class Jin10CardTest(unittest.TestCase):
+class Jin10CardTest(_HeatmapOn, unittest.TestCase):
     """「金十快讯」独立栏目卡（jin10 参数）：无报告省略、行数据/链接/档位收敛、位置。"""
 
     def _brief(self):
@@ -3506,7 +3514,7 @@ class AhCardTest(unittest.TestCase):
         self.assertNotIn("汇率 0.92", out)
 
 
-class SinaAhCardTest(unittest.TestCase):
+class SinaAhCardTest(_HeatmapOn, unittest.TestCase):
     """新浪财经 · A+H 量价卡（替换原 hq 重要指标卡）：周期档位、缺失、省略、位置。"""
 
     MCP = {
@@ -3598,7 +3606,7 @@ class SinaAhCardTest(unittest.TestCase):
         self.assertNotIn("重要指标", out)
 
 
-class SinaMcpCardTest(unittest.TestCase):
+class SinaMcpCardTest(_HeatmapOn, unittest.TestCase):
     """新浪财经 · 市场透视卡（MCP 七组）：渲染、档位、省略、位置。"""
 
     MCP = {

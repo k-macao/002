@@ -53,6 +53,19 @@ class AnalysisTest(unittest.TestCase):
             self.assertTrue(domain["evidence"])
         self.assertIn("边谈边压", data["headline"])
 
+    def test_transmission_chains_differ_across_domains(self):
+        """三域「传导：…」行不得逐字重复（同一多领域主题链横跨三域时须跳过已用链）。"""
+        data = big_v_analysis.analyze_big_v(self._brief(), as_of="2026-10-26")
+        chains = []
+        for domain in data["domains"]:
+            found = [c for c in domain["chain"] if c.startswith("传导：")]
+            self.assertTrue(found, domain["label"])
+            chains.append(found[0])
+        self.assertEqual(len(set(chains)), len(chains), chains)
+        # 升级情景触发链也不得与三域传导句重复
+        escalation = next(s for s in data["scenarios"] if s["key"] == "escalation")
+        self.assertNotIn(escalation["chain"], [c[len("传导："):] for c in chains])
+
     def test_empty_brief_does_not_invent_current_events(self):
         data = big_v_analysis.analyze_big_v({}, as_of="2026-10-26")
         self.assertEqual(data["status"], "证据不足")

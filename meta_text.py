@@ -139,11 +139,13 @@ PROTECT_RX = re.compile(r"(<script\b.*?</script>|<style\b.*?</style>)", re.S | r
 # - 42 个原子动作：Agent 执行清单，删掉「兜底 / 说明」列会让表格失去可执行性；
 # - 指标公式库：用户点名加入的正文参考栏目（含「阈值」等规则词），不是说明 / 注解；
 # - 指标实测：公式库 × 同花顺日K 的结果 / 解读 / 调研（推送卡，含「阈值」等库内规则词）。
+# - AI 风险点：k-macao/007 研报原文摘录（推送卡），行内「降级 / 未知」等词会被
+#   分句规则切成残句尾巴（「真实 ROIC 未知，可能推翻估值。」），整段保留原文。
 PROTECTED_SECTIONS = ("deaiSection", "humanizerSection")
-PROTECTED_IDS = ("quantActions", "indicatorLibSection", "indicatorLabSection")
+PROTECTED_IDS = ("quantActions", "indicatorLibSection", "indicatorLabSection", "aiRiskPoints")
 # 整体保护：<section id=…> 与 <details id=…> 两种容器都按 id 整段保留。
 PROTECTED_BLOCK_RX = re.compile(
-    r'<(section|details)\b[^>]*\bid="(?:deaiSection|humanizerSection|quantActions|indicatorLibSection|indicatorLabSection)"[^>]*>.*?</\1>',
+    r'<(section|details)\b[^>]*\bid="(?:deaiSection|humanizerSection|quantActions|indicatorLibSection|indicatorLabSection|aiRiskPoints)"[^>]*>.*?</\1>',
     re.S | re.I)
 
 

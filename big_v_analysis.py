@@ -150,6 +150,7 @@ DOMAIN_RULES = {
         "logic": "把政治动作放进「收益—成本」表：若升级带来的选举收益高于能源与财政成本，威胁会加码；若物价和民调反噬，决策者会转向谈判或把行动延后。",
         "base": "最可能出现「边谈边压」：制裁、军事部署和谈判信号并存，而不是干净利落的全战或全面撤出。",
         "risk": "若选举后制度约束减弱、或决策者把退让视为信誉损失，短期强硬行动的概率会上升。",
+        "chain": "强硬姿态先抬升风险溢价 → 国会与法院收窄动作空间 → 政策信号反复定价，事件仓位先减后加。",
     },
     "geopolitics": {
         "label": "地缘",
@@ -166,6 +167,7 @@ DOMAIN_RULES = {
         "logic": "这是一棵升级博弈树：较弱一方不必在正面战场获胜，只要让每次封锁 / 骚扰的边际成本低于对手的防护成本，就能把军事优势转化成财政与政治消耗。",
         "base": "有限打击、海峡摩擦和斡旋并行；双方都保留升级牌，但都不愿承担关键基础设施全面受损的后果。",
         "risk": "信誉困境会把双方锁进「报复—再报复」：一次误判可能把能源与 AI / 数据基础设施从威慑筹码变成真实目标。",
+        "chain": "冲突烈度决定航运与保险成本 → 能源供给风险溢价上行 → 避险资产与防务链先行重估。",
     },
     "economy": {
         "label": "经济",
@@ -183,6 +185,7 @@ DOMAIN_RULES = {
         "logic": "从能源咽喉出发：油价与运费上升 → 通胀预期黏住 → 央行难以转鸽 → 长端利率与融资成本上升 → 高杠杆财政和 AI 资本开支被迫重新定价。",
         "base": "基准形态是利润率和融资条件分化，单一「泡沫破裂」或「全面衰退」不足以概括：现金流强、能源自给度高、杠杆低的经济体更抗压。",
         "risk": "若能源冲击持续并伴随关税 / 供应链断裂，滞胀式的盈利下修与信用风险会同步出现，科技估值对利率更敏感。",
+        "chain": "关税与能源推高价格黏性 → 央行高利率维持更久 → 长端利率高位压制成长估值与资本开支回报假设。",
     },
 }
 
@@ -423,7 +426,8 @@ def _top_theme_records(records: list) -> list:
     )]
 
 
-def _domain_payload(key: str, matched: list, themes: list) -> dict:
+def _domain_payload(key: str, matched: list, themes: list,
+                    used_chains: set | None = None) -> dict:
     rule = DOMAIN_RULES[key]
     records = [rec for rec in matched if key in rec["domains"]]
     sources = _unique_sources(records)
@@ -462,10 +466,19 @@ def _domain_payload(key: str, matched: list, themes: list) -> dict:
         ]
     else:
         focus = "、".join(focus_themes) if focus_themes else "跨领域联动"
+        # 传导句按领域去重：同一多领域主题（如能源/关税链横跨三域）若被三域
+        # 同时选作首选，三节会出现逐字相同的「传导：…」行；已用过的链跳过，
+        # 候选耗尽时回退 DOMAIN_RULES 里本域专属的 chain。
+        chain_candidates = [
+            theme["chain"] for theme in themes
+            if key in theme["domains"] and theme.get("chain")
+        ]
         theme_chain = next(
-            (theme["chain"] for theme in themes if key in theme["domains"]),
+            (c for c in chain_candidates if not used_chains or c not in used_chains),
             "",
-        )
+        ) or rule.get("chain", "")
+        if theme_chain and used_chains is not None:
+            used_chains.add(theme_chain)
         conclusion = (
             f"{focus}构成{rule['label']}端主线。{rule['logic']} "
             f"基准判断：{rule['base']}主要风险：{rule['risk']}"
@@ -569,12 +582,21 @@ def analyze_big_v(
     day = _as_of(as_of)
     matched = _collect(brief, section_lookup=section_lookup)
     themes = _top_theme_records(matched)
-    domains = [_domain_payload(key, matched, themes) for key in DOMAIN_RULES]
+    _used_chains: set = set()
+    domains = [_domain_payload(key, matched, themes, _used_chains)
+               for key in DOMAIN_RULES]
     risk = _risk_score(matched, themes)
     base_w, up_w, down_w = _scenario_weights(risk)
     lead_theme = themes[0] if themes else None
-    escalation_trigger = (
-        lead_theme["chain"] if lead_theme else "关键咽喉或制度约束被突破"
+    # 升级情景的触发链同样避开三域已用过的传导句，避免同卡同句重复出现
+    _domain_chains = {
+        c[len("传导："):]
+        for d in domains for c in d["chain"] if c.startswith("传导：")
+    }
+    escalation_trigger = next(
+        (t["chain"] for t in themes
+         if t.get("chain") and t["chain"] not in _domain_chains),
+        lead_theme["chain"] if lead_theme else "关键咽喉或制度约束被突破",
     )
     watch = lead_theme["watch"][0] if lead_theme else "关键事件的可核查数据"
     scenarios = [
