@@ -49,7 +49,7 @@ class SentenceTest(unittest.TestCase):
                          "官媒口径情绪 +0.05 高于市场化解读 -0.28（差 +0.32）")
 
     def test_author_line_keeps_name(self):
-        self.assertEqual(mt.strip_text("作者：章鱼 ai　　仅供参考，分析研究"), "作者：章鱼 ai")
+        self.assertEqual(mt.strip_text("作者：八爪 AI　　仅供参考，分析研究"), "作者：八爪 AI")
 
 
 class ClauseTest(unittest.TestCase):

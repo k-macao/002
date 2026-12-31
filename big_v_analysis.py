@@ -655,7 +655,7 @@ def analyze_big_v(
         "falsifiers": _falsifiers(themes),
         "counts": counts,
         "status": "有证据" if matched else "证据不足",
-        "generated_by": "章鱼 AI · 本地可复算框架推理（非他人发言）",
+        "generated_by": "八爪 AI · 本地可复算框架推理（非他人发言）",
     }
 
 

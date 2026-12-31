@@ -189,7 +189,7 @@ class NewsCardHiddenTest(unittest.TestCase):
         # 该在的还在：分析栏目与落款不动；说明 / 免责类文字按需求整段隐藏。
         self.assertIn("AI 每日总结", out)
         self.assertIn("AI 看盘", out)
-        self.assertIn("作者：章鱼 ai", out)
+        self.assertIn("作者：八爪 AI", out)
         self.assertNotIn("不构成投资建议", out)
 
     def test_hidden_card_does_not_drop_collected_news(self):
@@ -760,7 +760,7 @@ class QuantDailyWiringTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
         out = sources.build_html(self._brief())
         quant_at = out.index('<span class="tag">AI 量化日报</span>')
         brief_at = out.index('<span class="tag">AI 每日总结</span>')
-        self.assertLess(out.index("章鱼 AI·全景分析"), brief_at)      # 刊头仍在最前
+        self.assertLess(out.index("八爪 AI·全景分析"), brief_at)      # 刊头仍在最前
         self.assertLess(brief_at, quant_at)                          # 结论先于量化卡
         for label in ("AI 看盘", "AI 情绪热力图", "AI 政策分析",
                       "AI 板块机会", "大 V 分析"):
@@ -2099,7 +2099,7 @@ class BuildHtmlTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
         # 说明书 / 免责声明 / 口径行按需求整段隐藏，落款保留。
         self.assertNotIn("不构成投资建议", out)
         self.assertNotIn("采集口径", out)
-        self.assertIn("作者：章鱼 ai", out)
+        self.assertIn("作者：八爪 AI", out)
 
     def test_build_html_renders_four_viewpoints(self):
         brief = {name: sources._demo_items(name)[:2] for name in sources.SOURCES}
@@ -2196,7 +2196,7 @@ class BuildHtmlTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
             self.assertIn(kept, out)
         for dropped in ("快讯标题第 3 条", "快讯标题第 7 条"):
             self.assertNotIn(dropped, out)
-        self.assertIn("作者：章鱼 ai", out)
+        self.assertIn("作者：八爪 AI", out)
 
     def test_build_html_news_list_is_last_and_hides_sources(self):
         # 「全网快讯」列在正文最后（免责声明与作者署名之前），且整段不出现任何数据源名称。
@@ -2207,7 +2207,7 @@ class BuildHtmlTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
         self.assertIn("全网快讯", out)
         # 位置：AI 看盘之后、作者署名之前（免责声明已按需求隐藏）。
         self.assertLess(out.index("AI 看盘"), out.index("全网快讯"))
-        self.assertLess(out.index("全网快讯"), out.index("作者：章鱼 ai"))
+        self.assertLess(out.index("全网快讯"), out.index("作者：八爪 AI"))
         card = out[out.index("全网快讯"):]
         for name in sources.SOURCES:
             self.assertNotIn(name, card)
@@ -2231,7 +2231,7 @@ class BuildHtmlTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
     def test_build_html_news_list_omitted_when_brief_empty(self):
         out = sources.build_html({}, **self._kanpan())
         self.assertNotIn("全网快讯", out)
-        self.assertIn("作者：章鱼 ai", out)
+        self.assertIn("作者：八爪 AI", out)
 
     def test_build_html_news_list_titles_are_escaped(self):
         brief = {"金十数据": [{"title": "<b>x</b> 快讯标题 <script>alert(1)</script>", "url": ""}]}
@@ -2368,7 +2368,7 @@ class BuildHtmlTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
             self.assertIn("AI 每日总结", out)
             self.assertIn("AI 政策分析", out)
             self.assertIn("AI 看盘", out)
-            self.assertIn("作者：章鱼 ai", out)
+            self.assertIn("作者：八爪 AI", out)
 
 
 class MetaTextHiddenTest(_NewsCardOn, unittest.TestCase):
@@ -2988,7 +2988,7 @@ class IndicatorLabPushTest(FakeHithinkMixin, _NewsCardOn, unittest.TestCase):
         self.assertNotIn('<span class="tag">指标实测</span>', out)
         self.assertNotIn('id="indicatorLabSection"', out)
         self.assertIn("AI 每日总结", out)
-        self.assertIn("作者：章鱼 ai", out)
+        self.assertIn("作者：八爪 AI", out)
 
 
 class ScorecardSystemTests(unittest.TestCase):

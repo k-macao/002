@@ -348,11 +348,11 @@ class MockedPushTest(unittest.TestCase):
                 self.assertEqual(payload["template"], "html")
                 # 默认一对一推送：载荷不带群组编码，消息只发给 token 所属账号。
                 self.assertNotIn("topic", payload)
-                self.assertIn("章鱼", payload["title"])
+                self.assertIn("八爪", payload["title"])
                 # 与脚本推送共用 push_brief.PUSH_TITLE（PR #40 机制，标题值随当前口径）。
                 self.assertEqual(payload["title"], push_brief.PUSH_TITLE)
                 # 推送内容为真实抓取六大板块数据源的 HTML 简报（网络不可用时回退演示数据）。
-                self.assertIn("章鱼", payload["content"])
+                self.assertIn("八爪", payload["content"])
                 self.assertIn("数据源", payload["content"])
                 self.assertIn("AI 板块机会", payload["content"])  # 板块机会清单随简报一同推送
                 self.assertIn("AI 政策分析", payload["content"])  # 政策面板块（鹰鸽取向）同样随简报推送

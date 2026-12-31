@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""本地/容器运行的章鱼 AI·全景分析 API 与静态文件服务。
+"""本地/容器运行的八爪 AI·全景分析 API 与静态文件服务。
 
 启动：PUSHPLUS_TOKEN=... python3 server.py
 可选：PORT=4173
@@ -735,5 +735,5 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "4173"))
-    print(f"Serving 章鱼 AI·全景分析 at http://0.0.0.0:{port}")
+    print(f"Serving 八爪 AI·全景分析 at http://0.0.0.0:{port}")
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

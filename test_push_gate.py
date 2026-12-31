@@ -123,7 +123,7 @@ class MarketGateTest(unittest.TestCase):
         self.assertEqual(payload["token"], "fake-token-gate")
         # 默认一对一推送：载荷不带群组编码。
         self.assertNotIn("topic", payload)
-        self.assertIn("章鱼", payload["title"])
+        self.assertIn("八爪", payload["title"])
         # 推送标题与 push_brief.PUSH_TITLE 共用常量一致（两条推送链路不跑偏）。
         self.assertEqual(payload["title"], push_brief.PUSH_TITLE)
         self.assertIn("AI 看盘", payload["content"])  # 看盘板块随简报一同推送
@@ -303,7 +303,7 @@ class PaginationTest(unittest.TestCase):
         rc = self._run_main(self._capture())
         self.assertEqual(rc, 0)
         self.assertEqual(len(self.sent), 1)
-        self.assertEqual(self.sent[0]["title"], "章鱼 AI·全景分析（对冲组合002）")
+        self.assertEqual(self.sent[0]["title"], "八爪 AI·全景分析（对冲组合002）")
         self.assertNotIn("第 1/1 页", self.sent[0]["content"])
 
     def test_overflow_paginates_each_page_within_cap(self):
@@ -325,7 +325,7 @@ class PaginationTest(unittest.TestCase):
         joined = "".join(p["content"] for p in self.sent)
         self.assertIn("AI 量化日报", joined)
         self.assertIn("大 V 分析", joined)
-        self.assertIn("章鱼 AI·全景分析（对冲组合002）", self.sent[0]["content"])
+        self.assertIn("八爪 AI·全景分析（对冲组合002）", self.sent[0]["content"])
 
     def test_ah_card_flows_into_push(self):
         # AH_PAIRS 开 + 夹具注入 → 推送正文带 A+H 溢价看板卡。
