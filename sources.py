@@ -78,6 +78,7 @@ import indie_radar
 import indicator_lab
 import quant_daily
 import policy_impact
+import repo007_risk
 import sina_adapter as _sina_ad
 from urllib.parse import urlencode, urljoin
 from html.parser import HTMLParser
@@ -6777,11 +6778,21 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                         continue
                     risks = _extract_risk_points(src_text)
                     highlight = "；".join(risks) if risks else (_extract_highlight(src_text) or "已连接模块正文")
-                    return {"file": fname, "label": label, "date": "main", "msg": highlight, "risks": risks, "url": blob_url}
+                    # 007 的「研报 AI 风险点提示」必须抄完整原文，不能再用
+                    # 风险句白名单裁掉引子、互斥分支和结尾评论。主来源就是这份
+                    # foreign_institution_weekly.py；其余两份仍保留原交叉验证。
+                    risk_template = (
+                        repo007_risk.extract_template(src_text)
+                        if fname == repo007_risk.SOURCE_FILE else None
+                    )
+                    return {"file": fname, "label": label, "date": "main",
+                            "msg": highlight, "risks": risks,
+                            "risk_template": risk_template, "url": blob_url}
                 except Exception as exc:            # 单文件失败不影响其余两文件
                     last_error = f"{type(exc).__name__}: {exc}"
             print(f"诊断：k-macao/007 拉取失败 {fname}：{last_error or 'empty body'}", flush=True)
-            return {"file": fname, "label": label, "date": "", "msg": "待实时拉取", "risks": [], "url": blob_url}
+            return {"file": fname, "label": label, "date": "", "msg": "待实时拉取",
+                    "risks": [], "risk_template": None, "url": blob_url}
 
         cached_data = _REPO_007_CACHE.get("data")
         if cached_data and time.time() - _REPO_007_CACHE.get("at", 0.0) < _REPO_007_CACHE.get("ttl", 600):
@@ -6814,6 +6825,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         generic_kws = ("研报", "研究报告", "目标价", "评级", "路演", "直播", "视频", "深度文章", "投行")
         matched: list[dict] = []
         risk_news: list[dict] = []
+        research_labels: list[str] = []
         seen_titles: set[str] = set()
         raw_sources = brief.get("sources") if isinstance(brief, dict) else None
         if isinstance(raw_sources, dict):
@@ -6855,6 +6867,9 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                     kind = "视频/直播"
                 else:
                     kind = "新闻/文章"
+                summary = str(it.get("summary") or "").strip()
+                rating = repo007_risk.rating_of(f"{t} {summary}")
+                score, sentiment = repo007_risk.score_text(f"{t} {summary}")
                 entry = {
                     "title": t,
                     "url": str(it.get("url") or "").strip(),
@@ -6862,59 +6877,93 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                     "kind": kind,
                     "inst": hit_inst or "机构/媒体",
                     "focus": hit_focus,
+                    "rating": rating,
                 }
                 if len(matched) < 8:
                     matched.append(entry)
-                # 007 的 risk_hits 在运行时由实时研报生成，源码里读不到；
-                # 用当日同一批机构/研报标题重建真实风险信号，避免拿源码模板句充数。
-                if len(risk_news) < 6 and (
-                        _direction(t) < 0 or _RESEARCH_RISK_RX.search(t)):
+                # 007 的 risk_lines 只遍历外资机构清单，没有机构归属的泛化
+                # “研报/评级”新闻不硬塞进「国外投行」原文命中行。
+                if not hit_inst:
+                    continue
+                research_labels.append(sentiment)
+                # 命中条件照抄 007 foreign_institution_weekly.py：sentiment=利空、
+                # score<0，或标题/评级/摘要命中谨慎词。不再用 002 自己的风险句筛选。
+                if repo007_risk.is_risk_hit(t, rating, summary):
                     risk_news.append(entry)
 
         repo_meta = _fetch_007_research_meta()
-        # 只有三份 007 源码都成功读取且确实无风险句时，才能说“本轮均未筛出”；
-        # 部分文件失败属于降级，不能把残缺结果说成完整结论。
-        repo_complete = bool(repo_meta) and all(
-            r.get("date") == "main" for r in repo_meta)
-        repo_risks = list(dict.fromkeys(
-            pt
-            for r in repo_meta
-            for pt in (r.get("risks") or [])
-        ))
-        risk_points: list[str] = []
+        # 「AI 风险点」整节使用 007 foreign_institution_weekly.py 的原文模板：
+        # 引子、无风险分支、空样本分支和结尾评论都原样保留，不做摘要或“去 AI 味”改写。
+        # 命中条目同样使用 007 的「国外投行 · 机构」格式与评级括号。
+        risk_template = next(
+            (r.get("risk_template") for r in repo_meta
+             if r.get("file") == repo007_risk.SOURCE_FILE
+             and r.get("risk_template")),
+            None,
+        ) or repo007_risk.FALLBACK_TEMPLATE
+        n_reports = len(research_labels)
+        pos_n = research_labels.count("利好")
+        neg_n = research_labels.count("利空")
+        neu_n = research_labels.count("中性")
+        risk_hits: list[str] = []
         for entry in risk_news:
-            inst = entry.get("inst") or ""
-            title = entry.get("title") or ""
-            short = inst.split()[0] if inst else ""
-            prefix = f"{short}：" if short and inst != "机构/媒体" and short not in title else ""
-            risk_points.append(prefix + title)
-        if not risk_points:
-            risk_points = repo_risks[:6]
-        digest = "AI 风险点"
-        if risk_points:
-            ai_risk_html = "".join(
-                f'<div style="margin-top:3px;">• <span style="color:{ink};">{_esc(pt)}</span></div>'
-                for pt in risk_points[:6]
-            )
-        else:
-            empty_text = ("本轮 007 研报与当日机构新闻均未筛出明确风险点。"
-                          if repo_complete else
-                          "当前暂未从 k-macao/007 拉取到 AI 风险点原文。")
-            ai_risk_html = (
-                f'<div style="margin-top:3px;color:{muted};">'
-                f'• {_esc(empty_text)}'
-                f'</div>'
-            )
+            rating = str(entry.get("rating") or "")
+            tag = f"（{rating}）" if rating else ""
+            hit_values = {
+                "institution": entry.get("inst") or "机构/媒体",
+                "title": entry.get("title") or "",
+                "tag": tag,
+            }
+            hit_md = repo007_risk.fill_template(
+                risk_template.get("hit") or repo007_risk.FALLBACK_TEMPLATE["hit"],
+                **hit_values)
+            if hit_md not in risk_hits:
+                risk_hits.append(hit_md)
+        blocks = repo007_risk.render_blocks(
+            risk_template, n=n_reports, pos=pos_n, neg=neg_n,
+            neu=neu_n, hits=risk_hits)
+        digest = str(risk_template.get("heading") or
+                     repo007_risk.FALLBACK_TEMPLATE["heading"])
+        digest = re.sub(r"^#+\s*", "", digest).strip()
+
+        def _risk_inline(text: str) -> str:
+            # 007 原文是 Markdown；这里只把 **加粗** 转成等价 HTML，文字一字不改。
+            return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", _esc(text))
+
+        risk_parts: list[str] = []
+        for block in blocks:
+            if block.get("kind") == "hits":
+                hit_items = [str(x) for x in (block.get("items") or [])]
+                if hit_items:
+                    li_parts = []
+                    for hit in hit_items:
+                        hit_text = re.sub(r"^-\s*", "", hit)
+                        li_parts.append(
+                            f'<li style="margin:2px 0;">{_risk_inline(hit_text)}</li>')
+                    risk_parts.append(
+                        '<ul style="margin:3px 0 3px 16px;padding:0;">'
+                        + "".join(li_parts) + '</ul>')
+            else:
+                text = str(block.get("text") or "")
+                if text:
+                    risk_parts.append(
+                        f'<div style="margin-top:3px;">{_risk_inline(text)}</div>')
+        ai_risk_html = "".join(risk_parts)
         if tight:
-            first_pt = (risk_points[0] if risk_points else
-                        ("本轮未筛出明确风险点" if repo_complete else
-                         "暂未拉取到 k-macao/007 AI 风险点原文"))
-            if len(first_pt) > 40:      # 收敛档只留首行截断版，守住容量收敛目标
+            # 容量收敛档沿用原有的首行短引：完整 007 原文只在常规档输出；
+            # 这里也必须直接取 007 原句，不能再塞占位文案。
+            first_block = blocks[0] if blocks else {}
+            if first_block.get("kind") == "hits" and first_block.get("items"):
+                first_pt = str(first_block["items"][0])
+            else:
+                first_pt = str(first_block.get("text") or digest)
+            first_pt = re.sub(r"^[-\s]+", "", first_pt).replace("**", "")
+            if len(first_pt) > 40:
                 first_pt = first_pt[:40].rstrip("，；、： ") + "…"
             return (
                 f'<section id="aiRiskPoints" style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
                 f'font-size:11px;line-height:1.5;color:{ink};">'
-                f'<b>{digest}：</b>{_esc(first_pt)}'
+                f'<b>{_esc(digest)}：</b>{_esc(first_pt)}'
                 f'</section>'
             )
         # section + id=aiRiskPoints：meta_text 整段保护（007 原文行含「降级/未知」，
@@ -6923,7 +6972,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<section id="aiRiskPoints" style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'
             f'<div style="font-weight:700;margin-bottom:4px;color:{ink};">研报 ai 分析</div>'
-            f'<div style="font-weight:600;color:{ink};margin-bottom:2px;">{digest}</div>'
+            f'<div style="font-weight:600;color:{ink};margin-bottom:2px;">{_esc(digest)}</div>'
             + ai_risk_html
             + f'</section>'
         )
