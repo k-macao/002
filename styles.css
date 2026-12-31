@@ -1480,16 +1480,16 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
 .radar-wisdom p { margin: 3px 0; color: var(--ink-soft); font-size: 11.5px; }
 .radar-wisdom ol { margin: 4px 0 0 16px; padding: 0; font-size: 11.5px; line-height: 1.6; }
 
-/* 金十快讯：全量全文阅读（2026-12-31）——小字号、时间轴式紧凑排版。
+/* 金十快讯：全量全文阅读——再降一档字号，压缩时间轴留白。
    默认全量全文，主题速览可切换；条目正文不截断、不挂链接。 */
-.jin10-card { padding: 12px 13px; }
-.jin10-summary { margin-bottom: 8px; font-size: 11px; line-height: 1.7; }
+.jin10-card { padding: 10px 11px; }
+.jin10-summary { margin-bottom: 6px; font-size: 10px; line-height: 1.6; }
 .jin10-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin: 0 0 6px;
+  gap: 6px;
+  margin: 0 0 5px;
 }
 .jin10-toolbar[hidden], .jin10-themes[hidden], .jin10-list[hidden] { display: none; }
 .jin10-tabs {
@@ -1501,12 +1501,12 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
 }
 .jin10-tab {
   appearance: none;
-  padding: 3px 8px;
+  padding: 2px 7px;
   background: transparent;
   border: 0;
   border-radius: 5px;
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   line-height: 1.4;
   cursor: pointer;
@@ -1518,13 +1518,13 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
   box-shadow: 0 1px 2px var(--shadow);
 }
 .jin10-tab[hidden] { display: none; }
-.jin10-count { color: var(--ink-soft); font-size: 9.5px; white-space: nowrap; }
+.jin10-count { color: var(--ink-soft); font-size: 9px; white-space: nowrap; }
 .jin10-list { list-style: none; margin: 0; padding: 0; }
 .jin10-item {
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) auto;
-  gap: 8px;
-  padding: 7px 0;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 6px 0;
   border-top: 1px solid var(--rule);
 }
 .jin10-item:first-child { padding-top: 2px; border-top: 0; }
@@ -1532,45 +1532,51 @@ footer strong { display: block; color: var(--ink); text-align: center; font-size
   padding-top: 1px;
   color: var(--ink-soft);
   font-family: var(--mono);
-  font-size: 9.5px;
-  line-height: 1.6;
+  font-size: 9px;
+  line-height: 1.55;
   font-variant-numeric: tabular-nums;
 }
 .jin10-body { min-width: 0; }
 .jin10-title {
-  margin: 0 0 2px;
+  margin: 0 0 1px;
   color: var(--ink);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 800;
-  line-height: 1.55;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .jin10-text {
   color: var(--ink);
-  font-size: 11px;
-  line-height: 1.65;
+  font-size: 10px;
+  line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.jin10-meta { margin-top: 3px; color: var(--ink-soft); font-size: 9.5px; line-height: 1.4; }
+.jin10-meta { margin-top: 2px; color: var(--ink-soft); font-size: 9px; line-height: 1.35; }
 .jin10-flag {
   align-self: start;
   margin-top: 1px;
-  padding: 1px 4px;
+  padding: 1px 3px;
   background: var(--green);
   border-radius: 3px;
   color: var(--ink);
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 800;
   line-height: 1.4;
   white-space: nowrap;
 }
 .jin10-themes { display: grid; gap: 0; }
-.jin10-theme { padding: 7px 0; border-top: 1px solid var(--rule); }
+.jin10-theme { padding: 5px 0; border-top: 1px solid var(--rule); }
 .jin10-theme:first-child { padding-top: 2px; border-top: 0; }
-.jin10-theme-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
-.jin10-theme-name { color: var(--ink); font-size: 10.5px; font-weight: 800; }
-.jin10-theme-count { color: var(--ink-soft); font-size: 9.5px; }
-.jin10-theme-text { color: var(--ink); font-size: 10.5px; line-height: 1.65; overflow-wrap: anywhere; }
+.jin10-theme-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px; margin-bottom: 1px; }
+.jin10-theme-name { color: var(--ink); font-size: 10px; font-weight: 800; line-height: 1.45; }
+.jin10-theme-count { color: var(--ink-soft); font-size: 9px; line-height: 1.45; }
+.jin10-theme-text { color: var(--ink); font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .jin10-card { padding: 9px 10px; }
+  .jin10-item { grid-template-columns: 31px minmax(0, 1fr) auto; gap: 5px; }
+  .jin10-toolbar { align-items: flex-start; }
+  .jin10-count { padding-top: 2px; }
+}
 
 /* 数字高亮去底（2026-12-07 用户要求：数字/日期/分数不再要绿色背景，文字保留）。
    仅作用于 class="num" 的数字类高亮；关键词高亮（算力硬件、支撑…）保持原样。 */

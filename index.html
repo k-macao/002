@@ -725,7 +725,7 @@
         <span class="ai-pill" id="jin10Pill">金十数据 · 实时快讯流</span>
       </div>
       <article class="insight-card jin10-card" id="jin10Card">
-        <p class="quant-summary jin10-summary" id="jin10Summary">金十数据独立栏目：实时快讯流，默认全量全文按时间倒序阅读，可切换主题速览。服务端配置 <code>J10_TOKEN</code> 时走金十 MCP 开放平台，未配置退回公开最新快讯；server.py 可用时从 <code>/api/jin10</code> 读取实时结果。</p>
+        <p class="quant-summary jin10-summary" id="jin10Summary">金十数据实时快讯流，默认全量全文、按时间倒序阅读，可切换主题速览。</p>
         <div class="jin10-toolbar" id="jin10Toolbar" hidden>
           <div class="jin10-tabs" id="jin10Switch" role="tablist" aria-label="金十快讯视图">
             <button type="button" class="jin10-tab is-active" data-view="full" role="tab" aria-selected="true" aria-controls="jin10List">全量全文</button>
@@ -735,7 +735,7 @@
         </div>
         <ul class="jin10-list" id="jin10List" role="tabpanel" aria-label="金十快讯全量全文"></ul>
         <div class="jin10-themes" id="jin10Themes" role="tabpanel" aria-label="金十快讯主题速览" hidden></div>
-        <div class="insight-foot" data-meta="1"><span>快讯按发布时间倒序读取，页面默认全量全文（最多 50 条），主题速览可切换；推送仍按主题概括并随容量档收敛。VIP 锁定等空内容条目直接跳过，不编造标题。仅作观察，不构成投资建议。实时结果见 <code>/api/jin10</code>。</span></div>
+        <div class="insight-foot" data-meta="1"><span>快讯按发布时间倒序读取，页面默认全量全文（最多 50 条），主题速览可切换；推送仍按主题概括并随容量档收敛。VIP 锁定等空内容条目直接跳过，不编造标题。服务端配置 J10_TOKEN 时走金十 MCP，未配置退回公开最新快讯。仅作观察，不构成投资建议。实时结果见 <code>/api/jin10</code>。</span></div>
       </article>
     </section>
 
