@@ -440,17 +440,19 @@ class _Fake007Resp:
 
 
 class Repo007RiskPointsTest(unittest.TestCase):
-    """「AI 风险点」读取 k-macao/007 原文（2026-12-31 修复回归）。
+    """「AI 风险点」整节抄 k-macao/007 原文（2026-12-31 用户要求重做）。
 
-    生产故障：只走未授权 Contents API，Actions 共享出口 IP 易触发
-    60 次/小时限流（403），整节显示「暂未拉取到原文」占位。现主路
-    raw 直连（007 公开仓库免限流）+ Contents API 备路 + 进程缓存。
+    旧实现只从 007 源码里筛完整风险句，把引子、互斥分支和结尾评论都删掉，
+    还会被当日机构新闻替换。现按用户要求：标题、分支引子、命中格式与结尾
+    评论均沿用 007 ``foreign_institution_weekly.py`` 原文；行情/新闻命中只
+    填入 007 的命中行格式，不再做摘要或改写。
+
     本组只桩 urlopen（按 URL 返回替身原文），其余 URL 一律抛 URLError。
     """
 
     CRAFTED = {
-        # 与 k-macao/007 现行源码同构的替身（2026-12-31 深度排查回归）：
-        # risk_lines 的 if/elif/else 互斥分支 + f-string 尾句；equity 演示句与自检行。
+        # 与 k-macao/007 现行源码同构的替身：risk_lines 的 if/elif/else
+        # 互斥分支 + f-string 统计尾句；equity 演示句与自检行。
         "foreign_institution_weekly.py": (
             'def render(topic, pack):\n'
             '    risk_lines = ["## ⚠️ 研报 AI 风险点提示", ""]\n'
@@ -524,39 +526,49 @@ class Repo007RiskPointsTest(unittest.TestCase):
     def _007_calls(self):
         return [u for u in self.seen_urls if "k-macao/007" in u]
 
-    def test_risk_points_read_from_raw_source(self):
-        out = self._build()
-        self.assertIn("AI 风险点", out)
-        # 只留完整风险句：引子、评论尾巴、互斥分支与代码残片都不进卡。
-        self.assertNotIn("先把防线划清楚", out)               # 以「：」结尾的引子
-        self.assertNotIn("在多数情况下，大行的纸面评级只是参考坐标", out)  # 评论尾巴
-        self.assertNotIn("表面上一团和气", out)               # elif 分支
-        self.assertNotIn("还没抓到足够多的外资研报样本", out)  # else 分支
-        self.assertNotIn("neg_words =", out)                  # 源码赋值残片
-        self.assertNotIn("risk_lines =", out)
-        self.assertNotIn("财报可信度等级 + 置信度", out)        # 字段模板
-        self.assertNotIn("事前风险预演：一年后失败", out)        # 章节模板
-        # equity：演示脚手架、内部动作规则与自检代码行过滤，正经风险句保留。
-        self.assertIn("竞争与监管：行业附录所示关键风险尚未用最新披露逐条对账。", out)
-        self.assertNotIn("把演示估值当作已审计结论", out)
-        self.assertNotIn("当前财务为演示假设", out)
-        self.assertNotIn("按 skill 纪律", out)
-        self.assertNotIn("现价跌破脚本综合区间", out)
-        self.assertNotIn("含反方论证", out)
-        self.assertNotIn("当前暂未从 k-macao/007 拉取到", out)
-        self.assertNotIn("九、投资结论、反方论证与仓位", out)   # 纯章节标题被过滤
-        # 主路 raw 直连（免 API 限流），三文件各一次
-        self.assertTrue(any("raw.githubusercontent.com" in u for u in self._007_calls()))
-        self.assertEqual(len(self._007_calls()), 3)
-
     @staticmethod
     def _risk_seg(text: str) -> str:
         start = text.index('<section id="aiRiskPoints"')
         end = text.index('</section>', start) + len('</section>')
         return text[start:end]
 
-    def test_current_risk_headlines_take_priority(self):
-        """真实 brief 是 {source: [items]}；当日机构风险标题优先于 007 模板句。"""
+    def test_risk_points_copy_full_007_original(self):
+        out = self._build({"金十数据": [
+            {"title": "高盛下调特斯拉评级至中性，电动车竞争加剧", "url": ""}]})
+        seg = self._risk_seg(out)
+        # 标题与原文引子、统计尾句都必须完整保留，不能再被“只留风险句”裁掉。
+        self.assertIn("研报 AI 风险点提示", seg)
+        self.assertIn("先把防线划清楚", seg)
+        self.assertIn("凡是机构主动下调评级或改口观望的地方", seg)
+        self.assertIn("从样本冷暖来看，这 1 篇外资报告里利空占 1 篇。", seg)
+        self.assertIn("在多数情况下，大行的纸面评级只是参考坐标", seg)
+        self.assertNotIn("本轮 007 研报与当日机构新闻均未筛出", seg)
+        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
+        # 命中行照抄 007 的「国外投行 · 机构」格式，标题只填入、不改写。
+        self.assertIn("[国外投行 · 高盛 Goldman Sachs]", seg)
+        self.assertIn("高盛下调特斯拉评级至中性，电动车竞争加剧（下调）", seg)
+        self.assertNotIn("neg_words =", seg)
+        self.assertNotIn("risk_lines =", seg)
+        self.assertNotIn("财报可信度等级 + 置信度", seg)
+        self.assertNotIn("事前风险预演：一年后失败", seg)
+        self.assertNotIn("把演示估值当作已审计结论", seg)
+        self.assertNotIn("含反方论证", seg)
+        # 主路 raw 直连（免 API 限流），三文件各一次。
+        self.assertTrue(any("raw.githubusercontent.com" in u for u in self._007_calls()))
+        self.assertEqual(len(self._007_calls()), 3)
+
+    def test_no_risk_uses_007_no_hit_branch(self):
+        out = self._build({"金十数据": [
+            {"title": "摩根士丹利维持英伟达增持评级，AI 需求强劲", "url": ""}]})
+        seg = self._risk_seg(out)
+        self.assertIn("说起来，这周命中的外资研报表面上一团和气", seg)
+        self.assertIn("更得在心里打个问号", seg)
+        self.assertNotIn("先把防线划清楚", seg)
+        self.assertNotIn("本轮 007 研报与当日机构新闻均未筛出", seg)
+        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
+
+    def test_current_risk_headlines_use_007_hit_format(self):
+        """真实 brief 是 {source: [items]}；当日机构风险标题填入 007 命中行。"""
         out = self._build({"金十数据": [
             {"title": "高盛下调特斯拉评级至中性，电动车竞争加剧", "url": ""},
             {"title": "摩根士丹利维持英伟达增持评级，AI 需求强劲", "url": ""},
@@ -566,10 +578,10 @@ class Repo007RiskPointsTest(unittest.TestCase):
         self.assertIn("高盛下调特斯拉评级至中性，电动车竞争加剧", seg)
         self.assertIn("瑞银警告中国互联网板块估值承压，建议谨慎", seg)
         self.assertNotIn("摩根士丹利维持英伟达增持评级", seg)
-        self.assertNotIn("竞争与监管：行业附录所示关键风险", seg)  # 不用模板句凑数
+        self.assertNotIn("竞争与监管：行业附录所示关键风险", seg)
         self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
 
-    def test_fetch_ok_but_no_risk_uses_honest_empty(self):
+    def test_fetch_ok_but_no_risk_uses_007_empty_branch(self):
         import time
         cache = sources.__dict__.setdefault(
             "_REPO_007_CACHE", {"at": 0.0, "data": None})
@@ -579,10 +591,12 @@ class Repo007RiskPointsTest(unittest.TestCase):
                       "msg": "", "risks": [], "url": ""}],
         })
         out = self._build()
-        self.assertIn("本轮 007 研报与当日机构新闻均未筛出明确风险点", out)
-        self.assertNotIn("当前暂未从 k-macao/007 拉取到", out)
+        seg = self._risk_seg(out)
+        self.assertIn("坦白讲，这周窗口里还没抓到足够多的外资研报样本", seg)
+        self.assertNotIn("本轮 007 研报与当日机构新闻均未筛出", seg)
+        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
 
-    def test_partial_fetch_does_not_claim_complete_empty(self):
+    def test_partial_fetch_still_uses_verbatim_fallback(self):
         import time
         cache = sources.__dict__.setdefault(
             "_REPO_007_CACHE", {"at": 0.0, "data": None})
@@ -596,8 +610,10 @@ class Repo007RiskPointsTest(unittest.TestCase):
             ],
         })
         out = self._build()
-        self.assertIn("当前暂未从 k-macao/007 拉取到 AI 风险点原文", out)
-        self.assertNotIn("本轮 007 研报与当日机构新闻均未筛出明确风险点", out)
+        seg = self._risk_seg(out)
+        self.assertIn("坦白讲，这周窗口里还没抓到足够多的外资研报样本", seg)
+        self.assertIn("在多数情况下，大行的纸面评级只是参考坐标", seg)
+        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
 
     def test_second_render_uses_process_cache(self):
         self._build()
@@ -605,10 +621,14 @@ class Repo007RiskPointsTest(unittest.TestCase):
         self._build()
         self.assertEqual(len(self._007_calls()), first)      # 第二轮渲染零新增拉取
 
-    def test_all_fetch_failed_shows_honest_placeholder(self):
+    def test_all_fetch_failed_uses_verbatim_fallback(self):
         self.fail_all = True
         out = self._build()
-        self.assertIn("当前暂未从 k-macao/007 拉取到 AI 风险点原文", out)
+        seg = self._risk_seg(out)
+        self.assertIn("研报 AI 风险点提示", seg)
+        self.assertIn("坦白讲，这周窗口里还没抓到足够多的外资研报样本", seg)
+        self.assertIn("在多数情况下，大行的纸面评级只是参考坐标", seg)
+        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
 
     def test_broken_python_source_does_not_leak_code(self):
         def _broken(req, timeout=None, **kwargs):
@@ -620,8 +640,10 @@ class Repo007RiskPointsTest(unittest.TestCase):
 
         urllib.request.urlopen = _broken
         out = self._build()
-        self.assertIn("AI 风险点", out)
-        self.assertNotIn("risk_lines =", out)
+        seg = self._risk_seg(out)
+        self.assertIn("研报 AI 风险点提示", seg)
+        self.assertNotIn("risk_lines =", seg)
+        self.assertNotIn("风险：残句", seg)
 
 
 class AnalyzeBriefTest(unittest.TestCase):
