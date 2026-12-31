@@ -6419,10 +6419,17 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     _REPO_007_CACHE = globals().setdefault("_REPO_007_CACHE", {"at": 0.0, "data": None})
 
     def _fetch_007_research_meta() -> list[dict]:
-        """直接实时读取 k-macao/007 研报模块的最新风险点内容与直达链接。"""
+        """实时读取 k-macao/007 研报模块的最新风险点内容与直达链接。
+
+        主路 raw 直连（007 为公开仓库，免 API 限流）→ 备路 Contents API。
+        背景（2026-12-31）：此前只走未授权 Contents API，Actions 共享出口 IP
+        易触发 60 次/小时限流（403），AI 风险点整节「读取原文不成功」。
+        结果进进程缓存（成功 600s / 全失败 60s），避免容量收敛多轮渲染重复拉取。
+        """
         import ast
         import base64
         import concurrent.futures
+        import time
         import urllib.request
         targets = (
             ("foreign_institution_weekly.py", "国外投行一周研报"),
@@ -6461,6 +6468,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 cleaned = s.strip('"\' ,;()[]')
                 cleaned = cleaned.replace("f\"", "").replace("f'", "").replace("> - ", "").replace("### ", "")
                 cleaned = cleaned.lstrip("-•*0123456789. ").strip()
+                # 跳过模板字段行（字面 \n / + 开头清单）与纯章节标题，只留正文风险句
+                if "\\n" in cleaned or cleaned.startswith("+"):
+                    continue
+                if re.match(r"^[一二三四五六七八九十]+、", cleaned):
+                    continue
+                cleaned = cleaned.replace("**", "")
                 if len(cleaned) < 8 or len(cleaned) > 120:
                     continue
                 if cleaned in seen:
@@ -6492,24 +6505,48 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                     break
             return "；".join(lines)[:120]
 
+        def _read_raw(fname: str) -> str:
+            url = f"https://raw.githubusercontent.com/k-macao/007/main/{fname}"
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                return resp.read(1_048_576).decode("utf-8", errors="replace")
+
+        def _read_api(fname: str) -> str:
+            api = f"https://api.github.com/repos/k-macao/007/contents/{fname}"
+            req = urllib.request.Request(api, headers=headers)
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                obj = json.loads(resp.read(2_000_000).decode("utf-8", errors="replace"))
+            raw_b64 = obj.get("content") or ""
+            return base64.b64decode(raw_b64).decode("utf-8", errors="replace") if raw_b64 else ""
+
         def _one(item: tuple[str, str]) -> dict:
             fname, label = item
-            api = f"https://api.github.com/repos/k-macao/007/contents/{fname}"
             blob_url = f"https://github.com/k-macao/007/blob/main/{fname}"
-            try:
-                req = urllib.request.Request(api, headers=headers)
-                with urllib.request.urlopen(req, timeout=6) as resp:
-                    obj = json.loads(resp.read(262_144).decode("utf-8", errors="replace"))
-                raw_b64 = obj.get("content") or ""
-                src_text = base64.b64decode(raw_b64).decode("utf-8", errors="replace") if raw_b64 else ""
-                risks = _extract_risk_points(src_text)
-                highlight = "；".join(risks) if risks else (_extract_highlight(src_text) or "已连接模块正文")
-                return {"file": fname, "label": label, "date": "main", "msg": highlight, "risks": risks, "url": blob_url}
-            except Exception:
-                return {"file": fname, "label": label, "date": "", "msg": "待实时拉取", "risks": [], "url": blob_url}
+            last_error = ""
+            for reader in (_read_raw, _read_api):
+                try:
+                    src_text = reader(fname)
+                    if not src_text:
+                        last_error = "empty body"
+                        continue
+                    risks = _extract_risk_points(src_text)
+                    highlight = "；".join(risks) if risks else (_extract_highlight(src_text) or "已连接模块正文")
+                    return {"file": fname, "label": label, "date": "main", "msg": highlight, "risks": risks, "url": blob_url}
+                except Exception as exc:            # 单文件失败不影响其余两文件
+                    last_error = f"{type(exc).__name__}: {exc}"
+            print(f"诊断：k-macao/007 拉取失败 {fname}：{last_error or 'empty body'}", flush=True)
+            return {"file": fname, "label": label, "date": "", "msg": "待实时拉取", "risks": [], "url": blob_url}
 
+        cached_data = _REPO_007_CACHE.get("data")
+        if cached_data and time.time() - _REPO_007_CACHE.get("at", 0.0) < _REPO_007_CACHE.get("ttl", 600):
+            return cached_data
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
             out = list(ex.map(_one, targets))
+        # 成功结果缓存 600s；全失败只缓存 60s，短暂故障后可尽快重试（进程内）
+        _REPO_007_CACHE.update({
+            "at": time.time(), "data": out,
+            "ttl": 600 if any(r.get("date") == "main" for r in out) else 60,
+        })
         return out
 
     def _policy_institution_html(tight: bool = False) -> str:

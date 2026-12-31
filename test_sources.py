@@ -10,6 +10,8 @@ import random
 import tempfile
 import time
 import unittest
+import urllib.error
+import urllib.request
 from datetime import date, datetime, timezone
 
 import sources
@@ -419,6 +421,101 @@ class SectionTest(_NewsCardOn, unittest.TestCase):
         self.assertIn(">04</td>", card)
         for name in ("金十数据", "国务院 最新政策", "Bloomberg 政治", "外部投稿"):
             self.assertNotIn(name, card)
+
+
+class _Fake007Resp:
+    """007 拉取测试替身响应：支持 with/read 协议，read(n) 按上限切片。"""
+
+    def __init__(self, body: bytes):
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, n=-1):
+        return self._body if n is None or n < 0 else self._body[:n]
+
+
+class Repo007RiskPointsTest(unittest.TestCase):
+    """「AI 风险点」读取 k-macao/007 原文（2026-12-31 修复回归）。
+
+    生产故障：只走未授权 Contents API，Actions 共享出口 IP 易触发
+    60 次/小时限流（403），整节显示「暂未拉取到原文」占位。现主路
+    raw 直连（007 公开仓库免限流）+ Contents API 备路 + 进程缓存。
+    本组只桩 urlopen（按 URL 返回替身原文），其余 URL 一律抛 URLError。
+    """
+
+    CRAFTED = {
+        "foreign_institution_weekly.py": (
+            '# 研报 AI 风险点提示 risk_lines = [\n'
+            '    "测试风险点甲：外资一致看好时更要警惕估值透支风险，溢价可能已差不多了。",\n'
+            '    "测试风险点乙：出口管制升级可能压缩半导体标的空间，需跟踪政策口径变化。",\n'
+            ']\ntable_lines = []\n'
+        ),
+        "hk_brokers.py": '"""香港券商动态模块说明（测试替身）。"""\nX = 1\n',
+        "equity_research_column.py": (
+            'X = [\n'
+            '    "+ 强报可信度等级 + 最大风险\\\\n",\n'
+            '    "九、投资结论、反方论证与仓位",\n'
+            '    f"> - **最大风险**：把演示估值当作已审计结论；或忽视治理否决项。",\n'
+            '    "2. **需求放缓风险**：终端需求一旦走弱，订单与排产将跟着回落，库存压力会迅速抬升。",\n'
+            ']\n'
+        ),
+    }
+
+    def setUp(self):
+        sources.__dict__.pop("_REPO_007_CACHE", None)
+        self._orig_urlopen = urllib.request.urlopen
+        self.seen_urls: list[str] = []
+        self.fail_all = False
+        urllib.request.urlopen = self._fake_urlopen
+
+    def tearDown(self):
+        urllib.request.urlopen = self._orig_urlopen
+        sources.__dict__.pop("_REPO_007_CACHE", None)
+
+    def _fake_urlopen(self, req, timeout=None, **kwargs):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        self.seen_urls.append(url)
+        if not self.fail_all and "k-macao/007" in url:
+            for fname, text in self.CRAFTED.items():
+                if fname in url:
+                    return _Fake007Resp(text.encode("utf-8"))
+        raise urllib.error.URLError("offline stub")
+
+    def _build(self):
+        return sources.build_html(
+            {"金十数据": [{"title": "半导体板块大涨，算力需求旺盛", "url": ""}]})
+
+    def _007_calls(self):
+        return [u for u in self.seen_urls if "k-macao/007" in u]
+
+    def test_risk_points_read_from_raw_source(self):
+        out = self._build()
+        self.assertIn("AI 风险点", out)
+        self.assertIn("测试风险点甲", out)
+        self.assertIn("测试风险点乙", out)
+        self.assertIn("最大风险：把演示估值当作已审计结论", out)
+        self.assertIn("需求放缓风险：终端需求一旦走弱", out)
+        self.assertNotIn("当前暂未从 k-macao/007 拉取到", out)
+        self.assertNotIn("九、投资结论、反方论证与仓位", out)   # 纯章节标题被过滤
+        # 主路 raw 直连（免 API 限流），三文件各一次
+        self.assertTrue(any("raw.githubusercontent.com" in u for u in self._007_calls()))
+        self.assertEqual(len(self._007_calls()), 3)
+
+    def test_second_render_uses_process_cache(self):
+        self._build()
+        first = len(self._007_calls())
+        self._build()
+        self.assertEqual(len(self._007_calls()), first)      # 第二轮渲染零新增拉取
+
+    def test_all_fetch_failed_shows_honest_placeholder(self):
+        self.fail_all = True
+        out = self._build()
+        self.assertIn("当前暂未从 k-macao/007 拉取到 AI 风险点原文", out)
 
 
 class AnalyzeBriefTest(unittest.TestCase):
