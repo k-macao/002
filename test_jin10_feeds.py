@@ -123,6 +123,41 @@ class McpPathTest(_Base):
         self.assertEqual([c[2] for c in calls], ["initialize", "tools/call"])
         self.assertTrue(all(c[1] == "Bearer test-token-46chars" for c in calls))
 
+    def test_full_limit_paginates_by_cursor(self):
+        """全量档（limit=50）按 next_cursor 续拉，默认 20 条仍单页。"""
+        self._enable()
+        calls = []
+
+        def make_items(start, n):
+            return [{"content": f"【快讯{i}】正文", "time": "2026-12-13T14:21:23+08:00",
+                     "url": f"https://flash.jin10.com/detail/{i}"}
+                    for i in range(start, start + n)]
+
+        def payload(items, cursor, more):
+            return _mcp_ok({"status": 200, "message": "success",
+                            "data": {"items": items, "next_cursor": cursor,
+                                     "has_more": more}})
+
+        def fake_post(url, headers, data, timeout=8):
+            if data.get("method") == "initialize":
+                return 200, _sse({"jsonrpc": "2.0", "id": 1, "result": {}})
+            args = data["params"]["arguments"]
+            calls.append(args)
+            if not args.get("cursor"):
+                return 200, payload(make_items(0, 20), "c1", True)
+            if args.get("cursor") == "c1":
+                return 200, payload(make_items(20, 20), "c2", True)
+            return 200, payload(make_items(40, 5), "", False)
+
+        j.POST_JSON = fake_post
+        r = j.flash(limit=50)
+        self.assertTrue(r["ok"], r.get("error"))
+        self.assertEqual(r["n"], 45)
+        self.assertEqual(len(r["items"]), 45)
+        self.assertFalse(r["has_more"])
+        self.assertEqual(calls, [{}, {"cursor": "c1"}, {"cursor": "c2"}])
+        self.assertEqual(r["items"][-1]["content"], "【快讯44】正文")
+
     def test_rpc_error_falls_back_to_newest(self):
         self._enable()
 
@@ -175,6 +210,16 @@ class CacheAndLimitTest(_Base):
         j.clear_cache()
         r4 = j.flash_report()
         self.assertIsNot(r1, r4)
+
+    def test_cache_is_keyed_by_limit(self):
+        # 页面全量档与推送摘要档各自缓存，互不覆盖。
+        os.environ.pop(j.TOKEN_ENV, None)
+        j.GET_TEXT = lambda url, headers, timeout=8: NEWEST_JS
+        brief = j.flash_report(limit=20)
+        full = j.flash_report(limit=50)
+        self.assertIsNot(brief, full)
+        self.assertIs(brief, j.flash_report(limit=20))
+        self.assertIs(full, j.flash_report(limit=50))
 
     def test_failure_cached_and_never_raises(self):
         os.environ.pop(j.TOKEN_ENV, None)

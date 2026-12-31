@@ -361,11 +361,18 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/jin10":
             # 「金十快讯」独立栏目：J10_TOKEN 走金十 MCP，无 token 退回公开最新
             # 快讯；模块内 300s 缓存；失败 ok=False 如实返回，页面整段省略。
+            # 页面「全量全文」默认取 50 条（?limit= 可收窄），推送仍用 20 条摘要档。
+            qs = parse_qs(query)
             try:
-                report = jin10_feeds.flash_report()
+                page_limit = int((qs.get("limit") or ["50"])[0])
+            except (TypeError, ValueError):
+                page_limit = 50
+            page_limit = max(1, min(page_limit, 50))
+            try:
+                report = jin10_feeds.flash_report(limit=page_limit)
             except Exception as error:
                 return self.send_json(HTTPStatus.OK, {"error": str(error)})
-            # 分主题概括随接口下发（页面只渲染概括：标题转文字、不挂链接）；
+            # 分主题概括随接口下发（页面主题速览 + 推送摘要共用；全量全文直接渲染 items）。
             # 概括失败不影响 items 主数据，页面回退旧列表渲染。
             if isinstance(report, dict) and report.get("ok") and report.get("items"):
                 try:

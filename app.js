@@ -1305,50 +1305,95 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   load();
 })();
 
-/* 金十快讯独立栏目：server.py 可用时用 /api/jin10 覆盖；静态托管保留骨架与口径说明。 */
+/* 金十快讯独立栏目：默认全量全文（最多 50 条）+ 主题速览；server.py 可用时
+   用 /api/jin10 覆盖，静态托管保留骨架与口径说明。全文条目不再截断、不挂链接。 */
 (function(){
   const list=document.getElementById('jin10List');
   const summaryEl=document.getElementById('jin10Summary');
   const pillEl=document.getElementById('jin10Pill');
+  const toolbar=document.getElementById('jin10Toolbar');
+  const switchEl=document.getElementById('jin10Switch');
+  const themesEl=document.getElementById('jin10Themes');
+  const countEl=document.getElementById('jin10Count');
   if(!list) return;
   function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function multiline(s){ return esc(s).replace(/\r?\n/g,'<br>'); }
+  function hhmm(t){
+    const s=String(t||'');
+    if(s.length>=16) return s.slice(11,16);
+    return s.slice(0,5)||'—';
+  }
+  function renderItems(items){
+    list.innerHTML=items.map(it=>{
+      const title=String(it.title||'').trim();
+      const content=String(it.content||'').trim();
+      const source=String(it.source||'').trim();
+      const important=!!it.important;
+      const showTitle=title&&title!==content;
+      return `<li class="jin10-item${important?' is-important':''}">`
+        +`<span class="jin10-time">${esc(hhmm(it.time))}</span>`
+        +`<div class="jin10-body">`
+        +`${showTitle?`<div class="jin10-title">${esc(title)}</div>`:''}`
+        +`<div class="jin10-text">${multiline(content)}</div>`
+        +`${source?`<div class="jin10-meta">${esc(source)}</div>`:''}`
+        +`</div>`
+        +`${important?'<span class="jin10-flag">重要</span>':''}`
+        +`</li>`;
+    }).join('');
+  }
+  function renderThemes(groups){
+    if(!themesEl) return;
+    themesEl.innerHTML=groups.map(g=>`<section class="jin10-theme">`
+      +`<div class="jin10-theme-head"><span class="jin10-theme-name">${esc(g.theme)}</span>`
+      +`<span class="jin10-theme-count">${Number(g.count)||0} 条${g.latest?` · 最新 ${esc(g.latest)}`:''}</span></div>`
+      +`<div class="jin10-theme-text">${esc(g.summary)}</div>`
+      +`</section>`).join('');
+  }
+  if(switchEl){
+    switchEl.addEventListener('click',event=>{
+      const btn=event.target&&event.target.closest?event.target.closest('button[data-view]'):null;
+      if(!btn||!switchEl.contains(btn)) return;
+      const full=btn.getAttribute('data-view')==='full';
+      switchEl.querySelectorAll('button[data-view]').forEach(b=>{
+        const on=b===btn;
+        b.classList.toggle('is-active',on);
+        b.setAttribute('aria-selected',on?'true':'false');
+      });
+      list.hidden=!full;
+      if(themesEl) themesEl.hidden=full;
+    });
+  }
   async function load(){
     if(typeof isGithubPages!=='undefined' && isGithubPages) return;
     try{
-      const res=await fetch('api/jin10');
+      const res=await fetch('api/jin10?limit=50');
       if(!res.ok) return;
       const data=await res.json();
-      if(!data||!data.ok||!(data.items||[]).length) return;
+      const items=(Array.isArray(data&&data.items)?data.items:[])
+        .filter(it=>it&&String(it.content||'').trim());
+      if(!data||!data.ok||!items.length) return;
       const viaLabel=({mcp:'金十 MCP',newest:'公开快讯'})[data.via]||'金十数据';
       const asOf=String(data.as_of||'');
-      const summaries=Array.isArray(data.summaries)?data.summaries:[];
+      const count=Number(data.n)||items.length;
+      const summaries=(Array.isArray(data.summaries)?data.summaries:[])
+        .filter(g=>g&&typeof g==='object');
       if(pillEl){
-        pillEl.textContent=summaries.length
-          ?`${data.n||data.items.length} 条 · ${summaries.length} 个主题 · 截至 ${asOf.slice(11,16)||'—'}`
-          :`${data.n||data.items.length} 条 · 截至 ${asOf.slice(11,16)||'—'} · ${viaLabel}`;
+        pillEl.textContent=`${count} 条 · 全量全文 · 截至 ${asOf.slice(11,16)||'—'}`;
+        pillEl.title=`来源 ${viaLabel}`;
       }
       if(summaryEl){
-        summaryEl.innerHTML=summaries.length
-          ?`金十数据实时快讯流 <mark class="num">${data.n||data.items.length}</mark> 条`
-            +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}），已按主题把标题转成文字概括，不贴全文、不挂链接；空内容条目（VIP 锁定等）跳过不编造。`
-          :`金十数据实时快讯流 <mark class="num">${data.n||data.items.length}</mark> 条`
-            +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}，来源 ${esc(viaLabel)}）。`
-            +`内容与时间原样透传，链接回指金十原文；空内容条目（VIP 锁定等）跳过不编造。`;
+        summaryEl.innerHTML=`金十数据实时快讯流 <mark class="num">${count}</mark> 条`
+          +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}，来源 ${esc(viaLabel)}），`
+          +`全量全文按时间倒序阅读；空内容条目（VIP 锁定等）跳过不编造。`;
       }
-      if(summaries.length){
-        list.innerHTML=summaries.map(g=>`<li class="radar-item"><b>${esc(g.theme)}</b> ${esc(g.summary)}</li>`).join('');
-        return;
+      renderItems(items);
+      renderThemes(summaries);
+      if(toolbar) toolbar.hidden=false;
+      if(countEl) countEl.textContent=`共 ${items.length} 条${data.has_more?' · 仅最新一页':''}`;
+      if(!summaries.length&&switchEl){
+        const themeBtn=switchEl.querySelector('button[data-view="themes"]');
+        if(themeBtn) themeBtn.hidden=true;
       }
-      const rows=data.items.slice(0,15).map(it=>{
-        const hhmm=String(it.time||'').slice(11,16);
-        const body=it.url
-          ?`<a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.content)}</a>`
-          :esc(it.content);
-        const star=it.important?'<b>★</b> ':'';
-        const srcBit=it.source?` <span class="radar-src">${esc(it.source)}</span>`:'';
-        return `<li class="radar-item">${star}<span class="radar-src">${esc(hhmm)}</span> ${body}${srcBit}</li>`;
-      }).join('');
-      list.innerHTML=rows;
     }catch(e){ /* 静态托管 / 离线：保留骨架 */ }
   }
   load();

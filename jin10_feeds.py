@@ -179,38 +179,62 @@ def _norm_newest(raw) -> dict | None:
 
 
 # ---------------------------------------------------------------- 取数
+def _clamp_limit(limit) -> int:
+    try:
+        return max(1, min(int(limit or 20), 50))
+    except (TypeError, ValueError):
+        return 20
+
+
 def flash(limit: int = 20) -> dict:
     """拉取金十快讯：``{ok, source, via, items, n, has_more, as_of, error}``。
 
     ``via`` = "mcp"（token 走 MCP list_flash）/ "newest"（公开最新快讯兜底）/ ""。
     ``items`` = ``[{time, content, url, title?, source?, important?}]``（时间倒序，
     截断到 ``limit``）；``as_of`` = 最新一条时间。任何失败都返回 ok=False 原文错误。
-    """
-    try:
-        limit = max(1, min(int(limit or 20), 50))
-    except (TypeError, ValueError):
-        limit = 20
 
-    # 1) MCP（token 必需）
+    ``limit <= 20`` 保持单页语义（与旧调用方 / 测试契约一致）；页面「全量全文」
+    传 ``limit=50`` 时按 ``next_cursor`` 续拉，最多 3 页，仍截断到 50 条。
+    """
+    limit = _clamp_limit(limit)
+
+    # 1) MCP（token 必需）：默认单页；全量档按 next_cursor 续拉。
     if _token():
-        call = _mcp_call("list_flash", {})
-        if call["ok"]:
+        items: list[dict] = []
+        has_more = False
+        mcp_error = "empty items"
+        cursor = ""
+        max_pages = 1 if limit <= 20 else (limit + 19) // 20
+        for _page in range(max_pages):
+            args = {"cursor": cursor} if cursor else {}
+            call = _mcp_call("list_flash", args)
+            if not call["ok"]:
+                mcp_error = call["error"]
+                break
             inner = call["inner"] if isinstance(call["inner"], dict) else {}
             status = inner.get("status")
             data = inner.get("data") if isinstance(inner.get("data"), dict) else None
-            if status == 200 and data is not None:
-                items = [x for x in (_norm_mcp(i) for i in (data.get("items") or []))
-                         if x]
-                if items:
-                    return {"ok": True, "source": SOURCE, "via": "mcp",
-                            "items": items[:limit], "n": min(len(items), limit),
-                            "has_more": bool(data.get("has_more")),
-                            "as_of": items[0]["time"], "error": ""}
-                mcp_error = str(inner.get("message") or "empty items")
-            else:
+            if status != 200 or data is None:
                 mcp_error = str(inner.get("message") or f"status {status}")
-        else:
-            mcp_error = call["error"]
+                break
+            raw_items = data.get("items") if isinstance(data.get("items"), list) else []
+            page_items = [x for x in (_norm_mcp(i) for i in raw_items) if x]
+            if not page_items and not items:
+                mcp_error = str(inner.get("message") or "empty items")
+                break
+            items.extend(page_items)
+            has_more = bool(data.get("has_more"))
+            next_cursor = str(data.get("next_cursor") or "").strip()
+            # 不足一页通常是末页；无游标 / 已够 limit 也停止。
+            if (len(items) >= limit or not has_more or not next_cursor
+                    or len(raw_items) < 20):
+                break
+            cursor = next_cursor
+        if items:
+            return {"ok": True, "source": SOURCE, "via": "mcp",
+                    "items": items[:limit], "n": min(len(items), limit),
+                    "has_more": bool(has_more or len(items) > limit),
+                    "as_of": items[0]["time"], "error": ""}
     else:
         mcp_error = "no token"
 
@@ -234,28 +258,34 @@ def flash(limit: int = 20) -> dict:
 
 
 # ---------------------------------------------------------------- 缓存 + CLI
-_CACHE: dict = {"at": 0.0, "done": False, "report": None}
+# 页面「全量全文」与推送摘要使用不同 limit，按档位分别缓存，避免互相覆盖。
+_CACHE: dict = {}
 
 
 def flash_report(limit: int = 20, force: bool = False) -> dict:
-    """带缓存的 ``flash()``：结果（含失败）进程内 300s；``force`` 绕过。"""
+    """带缓存的 ``flash()``：结果（含失败）进程内 300s；``force`` 绕过。
+
+    缓存按 ``limit`` 分档（20 条摘要档 / 50 条全量档），同档复用同一对象。
+    """
+    limit = _clamp_limit(limit)
     now = time.time()
-    if not force and _CACHE.get("done") and now - _CACHE.get("at", 0.0) < CACHE_TTL:
-        return _CACHE.get("report") or {"ok": False, "source": SOURCE, "via": "",
-                                        "items": [], "n": 0, "has_more": False,
-                                        "as_of": "", "error": "cache empty"}
+    entry = _CACHE.get(limit)
+    if not force and entry and now - entry.get("at", 0.0) < CACHE_TTL:
+        return entry.get("report") or {"ok": False, "source": SOURCE, "via": "",
+                                       "items": [], "n": 0, "has_more": False,
+                                       "as_of": "", "error": "cache empty"}
     try:
         report = flash(limit)
     except Exception as exc:                        # 永不抛异常
         report = {"ok": False, "source": SOURCE, "via": "", "items": [], "n": 0,
                   "has_more": False, "as_of": "",
                   "error": f"{type(exc).__name__}: {exc}"}
-    _CACHE.update({"done": True, "report": report, "at": time.time()})
+    _CACHE[limit] = {"report": report, "at": time.time()}
     return report
 
 
 def clear_cache() -> None:
-    _CACHE.update({"done": False, "report": None, "at": 0.0})
+    _CACHE.clear()
 
 
 def main(argv=None) -> int:
