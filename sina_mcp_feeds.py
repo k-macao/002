@@ -50,6 +50,7 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import ah_analysis
