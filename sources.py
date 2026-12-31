@@ -1490,12 +1490,38 @@ def _jin10_theme_of(content: str) -> tuple[str, list[str]]:
     return best_label, best_kws
 
 
-def jin10_theme_summaries(items: list, max_themes: int = 6) -> list[dict]:
-    """金十快讯分主题概括：只读条目数据重组短句，不回显原文、不带链接、不造数。
+def _jin10_headline(entry: dict) -> str:
+    """条目 → 标题句（概括用）：优先 title，否则 content 前两句。
 
-    每组一两句人话：主题 + 条数 + 最新时间 + 命中的关键词 + 多空方向
-    （`_direction` 计票）+ 条目里出现过的关键数字（正则提取，绝不推算）。
-    按条数降序、同数重要消息优先；超过 ``max_themes`` 的组截断。
+    清洗【】标签（含来源/VIP 标记）、「金十数据X月X日讯，」讯头、HTML 与链接；
+    超长截断。清洗后为空返回 ""（由关键词槽位兜底）。
+    """
+    text = str(entry.get("title") or entry.get("content") or "")
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"https?://\S+", " ", text)
+    for _ in range(3):
+        stripped = re.sub(r"^\s*【[^】]*】\s*", "", text)
+        if stripped == text:
+            break
+        text = stripped
+    text = re.sub(r"^\s*(金十数据|金十期货|金十快讯)?\s*\d{1,2}月\d{1,2}日讯[，,：:]?\s*", "", text)
+    text = re.sub(r"^(值得注意的是|需要指出的是|总的来说|换句话说)[，,：:]?\s*", "", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return ""
+    head = "".join(re.split(r"(?<=。)", text)[:2]).strip()
+    if len(head) > 120:
+        head = head[:120].rstrip("，；、 ") + "…"
+    return head
+
+
+def jin10_theme_summaries(items: list, max_themes: int = 6) -> list[dict]:
+    """金十快讯分主题概括：把条目标题转成文字内容，不贴全文、不带链接、不造数。
+
+    每组一段人话：主题 + 条数 + 最新时间 + 各条标题句（清洗后的前两句，
+    按时间倒序最多 3 条）+ 多空方向（``_direction`` 计票）。标题清洗后为空
+    的组退回关键词/数字槽位句。按条数降序、同数重要消息优先；超过
+    ``max_themes`` 的组截断。
     """
     groups: dict[str, dict] = {}
     for entry in items or []:
@@ -1529,12 +1555,25 @@ def jin10_theme_summaries(items: list, max_themes: int = 6) -> list[dict]:
                 break
         top_kws = [kw for kw, _ in
                    sorted(slot["kw_counts"].items(), key=lambda kv: -kv[1])][:3]
+        heads: list[str] = []
+        for member in sorted(members, key=lambda m: str(m.get("time") or ""), reverse=True):
+            head = _jin10_headline(member)
+            if head and head not in heads:
+                heads.append(head)
+            if len(heads) >= 3:
+                break
         parts = [f"{label}这边 {len(members)} 条" + (f"，最新一条 {hhmm}" if hhmm else "")]
-        if top_kws:
-            parts.append(f"主要说的是{'、'.join(top_kws)}")
-        parts.append(mood)
-        if nums:
-            parts.append(f"关键数 {'、'.join(nums)}")
+        if heads:
+            parts.append("；".join(h.rstrip("。") for h in heads))
+            parts.append(mood)
+            if len(members) > len(heads):
+                parts.append(f"还有 {len(members) - len(heads)} 条同主题没展开")
+        else:
+            if top_kws:
+                parts.append(f"主要说的是{'、'.join(top_kws)}")
+            parts.append(mood)
+            if nums:
+                parts.append(f"关键数 {'、'.join(nums)}")
         important = any(m.get("important") for m in members)
         if important:
             parts.append("里面有重要消息")
@@ -6514,43 +6553,132 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         )
         headers = {"User-Agent": "002-brief-bot/1.0", "Accept": "application/vnd.github+json"}
 
+        def _risk_line_ok(cleaned: str) -> bool:
+            """风险点原文行准入：正经句子才进卡；演示/示例脚手架与纯标题跳过。"""
+            s = (cleaned or "").strip()
+            low = s.lower()
+            if len(s) < 10 or len(s) > 240:
+                return False
+            if any(k in s for k in ("演示", "示例", "占位")) or "mock" in low or "demo" in low:
+                return False
+            if not any(p in s for p in ("。", "！", "？", "：", ":")) and len(s) < 30:
+                return False
+            return True
+
+        def _ast_risk_lines(tree) -> list[str]:
+            """AST 精确提取 risk_lines 段（007 源码真实结构）。
+
+            只收：种子常量、首分支（``if risk_hits``）里的字面句、以及 if 链之后
+            无条件 append 的常量句（含 f-string 的尾部常量句）。互斥的 elif/else
+            分支文案拼在一起只是模板汤，运行时的 risk_hits 数据本身也读不到，
+            两者都不进结果。
+            """
+            found: list[str] = []
+
+            def _const_str(node):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    return node.value
+                return None
+
+            def _joined_tail(node):
+                if isinstance(node, ast.JoinedStr) and node.values:
+                    last = node.values[-1]
+                    if isinstance(last, ast.Constant) and isinstance(last.value, str):
+                        tail = last.value
+                        # f-string 尾部常量与后随字面量在 AST 里合并：「 篇。……」式残片切掉首句
+                        idx = tail.find("。")
+                        if 0 < idx <= 6 and len(tail) > idx + 10:
+                            tail = tail[idx + 1:]
+                        if len(tail.strip()) >= 15:
+                            return tail
+                return None
+
+            def _clean(s: str) -> str:
+                return s.strip().strip("\"' ,;()[]").strip()
+
+            def _consider(node):
+                s = _const_str(node) or _joined_tail(node)
+                if not s:
+                    return
+                s = _clean(s)
+                if _risk_line_ok(s) and "风险点提示" not in s and s not in found:
+                    found.append(s)
+
+            def _is_lines_call(stmt, attr):
+                return (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
+                        and isinstance(stmt.value.func, ast.Attribute)
+                        and stmt.value.func.attr == attr
+                        and isinstance(stmt.value.func.value, ast.Name)
+                        and stmt.value.func.value.id == "risk_lines")
+
+            def _mentions_risk_hits(test):
+                return any(isinstance(n, ast.Name) and n.id == "risk_hits"
+                           for n in ast.walk(test))
+
+            def _walk(stmts, first_branch_only=False):
+                for stmt in stmts:
+                    if isinstance(stmt, ast.Assign) and any(
+                            isinstance(t, ast.Name) and t.id == "risk_lines"
+                            for t in stmt.targets):
+                        if isinstance(stmt.value, (ast.List, ast.Tuple)):
+                            for elt in stmt.value.elts:
+                                _consider(elt)
+                        continue
+                    if _is_lines_call(stmt, "extend"):
+                        if first_branch_only:
+                            break
+                        continue
+                    if _is_lines_call(stmt, "append"):
+                        if stmt.value.args:
+                            _consider(stmt.value.args[0])
+                        continue
+                    if isinstance(stmt, ast.If):
+                        if _mentions_risk_hits(stmt.test):
+                            _walk(stmt.body, first_branch_only=True)
+                        else:
+                            _walk(stmt.body)
+                            _walk(stmt.orelse)
+                        continue
+
+            def _visit(node):
+                for child in ast.iter_child_nodes(node):
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+                        _walk(child.body)
+                    _visit(child)
+
+            _visit(tree)
+            return found
+
         def _extract_risk_points(src_text: str) -> list[str]:
-            # 优先精确提取「研报 AI 风险点提示」段落的原文内容（不含链接与代码语法）
-            section_lines: list[str] = []
-            in_section = False
-            for raw_ln in src_text.splitlines():
-                s = raw_ln.strip()
-                if "研报 AI 风险点提示" in s and "risk_lines" in s:
-                    in_section = True
-                    continue
-                if in_section:
-                    if s.startswith("table_lines ="):
-                        break
-                    if s.startswith(('"', "'", "f\"", "f'")) and not s.startswith('"-'):
-                        cleaned = s.strip('"\' ,;()[]')
-                        cleaned = cleaned.replace("f\"", "").replace("f'", "")
-                        if len(cleaned) >= 10 and "{" not in cleaned:
-                            section_lines.append(cleaned)
-            if section_lines:
-                return section_lines[:4]
+            # 主路 AST 精确提取（与 007 源码结构同口径）；解析失败/无 risk_lines 走文本兜底
+            try:
+                tree = ast.parse(src_text)
+            except Exception:
+                tree = None
+            if tree is not None:
+                ast_lines = _ast_risk_lines(tree)
+                if ast_lines:
+                    return ast_lines[:4]
             risks: list[str] = []
             seen: set[str] = set()
             for raw_ln in src_text.splitlines():
                 s = raw_ln.strip()
-                if not s or s.startswith(("#!", "import ", "from ", "def ", "class ")):
+                if not s or s.startswith(("#!", "import ", "from ", "def ", "class ",
+                                          "check(", "assert", "print(", "return ",
+                                          "if ", "elif ", "while ", "raise ", "yield ")):
                     continue
                 if not any(k in s for k in ("风险", "最大风险", "反方论证", "Pre-mortem", "事前风险")):
                     continue
-                cleaned = s.strip('"\' ,;()[]')
+                cleaned = s.strip("\"' ,;()[]")
                 cleaned = cleaned.replace("f\"", "").replace("f'", "").replace("> - ", "").replace("### ", "")
                 cleaned = cleaned.lstrip("-•*0123456789. ").strip()
-                # 跳过模板字段行（字面 \n / + 开头清单）与纯章节标题，只留正文风险句
+                # 跳过模板字段行（字面 \\n / + 开头清单）与纯章节标题，只留正文风险句
                 if "\\n" in cleaned or cleaned.startswith("+"):
                     continue
                 if re.match(r"^[一二三四五六七八九十]+、", cleaned):
                     continue
                 cleaned = cleaned.replace("**", "")
-                if len(cleaned) < 8 or len(cleaned) > 120:
+                if not _risk_line_ok(cleaned):
                     continue
                 if cleaned in seen:
                     continue
@@ -6713,6 +6841,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             )
         if tight:
             first_pt = repo_risks[0] if repo_risks else "暂未拉取到 k-macao/007 AI 风险点原文"
+            if len(first_pt) > 40:      # 收敛档只留首行截断版，守住容量收敛目标
+                first_pt = first_pt[:40].rstrip("，；、： ") + "…"
             return (
                 f'<section id="aiRiskPoints" style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
                 f'font-size:11px;line-height:1.5;color:{ink};">'
@@ -6857,7 +6987,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     def _render_jin10(level: int) -> str:
         """「金十快讯」主题速览卡（jin10_feeds.flash_report，2026-12-13 建；2026-12-31 改版）。
 
-        只读条目数据分主题概括（``jin10_theme_summaries``）：不贴原文、不挂链接、
+        只读条目数据分主题概括（``jin10_theme_summaries``）：标题转文字、不贴全文、不挂链接、
         不显示来源尾巴；主题数随容量档 6/4/2 收敛。无报告 / ok=False / 无条目
         或概括为空 → 整卡省略。``section#jin10Summary`` 受 meta_text 保护，
         概括句不被分句规则切残（与 AI 风险点同口径）。

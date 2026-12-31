@@ -449,20 +449,49 @@ class Repo007RiskPointsTest(unittest.TestCase):
     """
 
     CRAFTED = {
+        # 与 k-macao/007 现行源码同构的替身（2026-12-31 深度排查回归）：
+        # risk_lines 的 if/elif/else 互斥分支 + f-string 尾句；equity 演示句与自检行。
         "foreign_institution_weekly.py": (
-            '# 研报 AI 风险点提示 risk_lines = [\n'
-            '    "测试风险点甲：外资一致看好时更要警惕估值透支风险，溢价可能已差不多了。",\n'
-            '    "测试风险点乙：出口管制升级可能压缩半导体标的空间，需跟踪政策口径变化。",\n'
-            ']\ntable_lines = []\n'
+            'def render(topic, pack):\n'
+            '    risk_lines = ["## ⚠️ 研报 AI 风险点提示", ""]\n'
+            '    risk_hits = []\n'
+            '    risk_hits.append(f"- **[国外投行 · 高盛]** 某研报标题")\n'
+            '    if risk_hits:\n'
+            '        risk_lines.append(\n'
+            '            "先把防线划清楚。翻开这周外资大行的研报夹，唱多声里其实夹着几记颇为冷静的刹车声——"\n'
+            '            "凡是机构主动下调评级或改口观望的地方，往往正对着市场最脆弱的预期软肋："\n'
+            '        )\n'
+            '        risk_lines.append("")\n'
+            '        risk_lines.extend(risk_hits[:5])\n'
+            '    elif a.get("n", 0) > 0:\n'
+            '        risk_lines.append(\n'
+            '            "说起来，这周命中的外资研报表面上一团和气，没看到密集的下调评级。"\n'
+            '            "但恰恰是这种一致看好的时候，更得在心里打个问号。"\n'
+            '        )\n'
+            '    else:\n'
+            '        risk_lines.append(\n'
+            '            "坦白讲，这周窗口里还没抓到足够多的外资研报样本。"\n'
+            '            "在信息偏薄的空档期，仓位上不妨多留一分余地。"\n'
+            '        )\n'
+            '    risk_lines.append("")\n'
+            '    risk_lines.append(\n'
+            '        f"从样本冷暖来看，这 {a.get(\'n\', 0)} 篇外资报告里利空占 {a.get(\'neg\', 0)} 篇。"\n'
+            '        "在多数情况下，大行的纸面评级只是参考坐标，真正在牌桌上决定方向的，还得看资金愿不愿意掏真金白银跟进。"\n'
+            '    )\n'
+            '    table_lines = []\n'
         ),
         "hk_brokers.py": '"""香港券商动态模块说明（测试替身）。"""\nX = 1\n',
         "equity_research_column.py": (
             'X = [\n'
-            '    "+ 强报可信度等级 + 最大风险\\\\n",\n'
             '    "九、投资结论、反方论证与仓位",\n'
+            '    " + 财报可信度等级 + 置信度 + 一句话论点 + 综合区间与隐含空间 + 最大风险\\n",\n'
+            '    "- 反方论证 / 事前风险预演：一年后失败的 3 个最可能原因（至少一条直击核心论点）\\n",\n'
             '    f"> - **最大风险**：把演示估值当作已审计结论；或忽视治理否决项。",\n'
             '    "1. **数据降级风险**：当前财务为演示假设，真实 ROIC 应计质量未知，可能推翻估值。",\n'
+            '    "2. **竞争与监管**：行业附录所示关键风险尚未用最新披露逐条对账。",\n'
+            '    "### 9.2 反方论证 / 事前风险预演（Pre-mortem）",\n'
             ']\n'
+            'check("含反方论证", "反方论证" in md or "Pre-mortem" in md)\n'
         ),
     }
 
@@ -496,12 +525,16 @@ class Repo007RiskPointsTest(unittest.TestCase):
     def test_risk_points_read_from_raw_source(self):
         out = self._build()
         self.assertIn("AI 风险点", out)
-        self.assertIn("测试风险点甲", out)
-        self.assertIn("测试风险点乙", out)
-        self.assertIn("最大风险：把演示估值当作已审计结论", out)
-        # 含「降级/未知」的原文行整句保留：section#aiRiskPoints 受 meta_text 保护，
-        # 不再被分句规则切成残句尾巴（「可能推翻估值。」）
-        self.assertIn("数据降级风险：当前财务为演示假设，真实 ROIC 应计质量未知，可能推翻估值。", out)
+        # AST 精确提取：只取首分支字面句 + 无条件尾句，互斥分支文案不进卡
+        self.assertIn("先把防线划清楚。翻开这周外资大行的研报夹", out)
+        self.assertIn("在多数情况下，大行的纸面评级只是参考坐标", out)
+        self.assertNotIn("表面上一团和气", out)               # elif 分支
+        self.assertNotIn("还没抓到足够多的外资研报样本", out)  # else 分支
+        # equity：演示脚手架句与自检代码行过滤，正经风险句保留
+        self.assertIn("竞争与监管：行业附录所示关键风险尚未用最新披露逐条对账。", out)
+        self.assertNotIn("把演示估值当作已审计结论", out)
+        self.assertNotIn("当前财务为演示假设", out)
+        self.assertNotIn("含反方论证", out)
         self.assertNotIn("当前暂未从 k-macao/007 拉取到", out)
         self.assertNotIn("九、投资结论、反方论证与仓位", out)   # 纯章节标题被过滤
         # 主路 raw 直连（免 API 限流），三文件各一次
@@ -3367,7 +3400,7 @@ class HithinkCoverageTest(_HeatmapOn, unittest.TestCase):
 
 
 class Jin10SummaryTest(unittest.TestCase):
-    """jin10_theme_summaries：分主题重组概括——不回显原文、数字只取自条目。"""
+    """jin10_theme_summaries：标题转文字分主题概括——不贴全文、数字只取自条目。"""
 
     def _items(self):
         return [
@@ -3390,7 +3423,8 @@ class Jin10SummaryTest(unittest.TestCase):
         self.assertTrue(by_theme["贵金属"]["important"])
         self.assertIn("整体偏强", by_theme["贵金属"]["summary"])   # 大涨/上涨/新高计票占优
         self.assertEqual(by_theme["贵金属"]["latest"], "14:21")
-        self.assertIn("黄金", by_theme["贵金属"]["summary"])
+        self.assertIn("黄金价格大涨1.28%", by_theme["贵金属"]["summary"])  # 标题转文字进概括
+        self.assertIn("白银同步走高", by_theme["贵金属"]["summary"])
 
     def test_numbers_only_from_items(self):
         import re as _re
@@ -3402,15 +3436,17 @@ class Jin10SummaryTest(unittest.TestCase):
             for num in _re.findall(pattern, g["summary"]):
                 self.assertIn(_re.sub(r"\s+", "", num), src_nums)
 
-    def test_no_raw_sentence_and_no_cliche(self):
+    def test_headline_to_text_no_cliche_and_third_sentence_cut(self):
         items = [{"time": "2026-12-13T10:00:00+08:00",
-                  "content": "值得注意的是，原油价格单日暴涨5.6%，布伦特原油收于每桶82美元",
+                  "content": "值得注意的是，原油价格单日暴涨5.6%，布伦特原油收于每桶82美元。期货市场同步走强反映供应预期变化。第三句是正文长尾，不进入概括。",
                   "url": "https://flash.jin10.com/detail/9"}]
         [g] = sources.jin10_theme_summaries(items)
-        self.assertNotIn("值得注意的是", g["summary"])      # 去套话
-        self.assertNotIn("原油价格单日暴涨", g["summary"])  # 原文句不回显
+        self.assertNotIn("值得注意的是", g["summary"])           # 开头套话清洗
+        self.assertIn("原油价格单日暴涨5.6%", g["summary"])      # 标题首句转文字进概括
+        self.assertIn("期货市场同步走强", g["summary"])          # 第二句同样进概括
+        self.assertNotIn("第三句是正文长尾", g["summary"])        # 第三句长尾不贴全文
         self.assertNotIn("flash.jin10.com", g["summary"])
-        self.assertIn("5.6%", g["summary"])                 # 关键数字保留
+        self.assertIn("5.6%", g["summary"])                      # 关键数字保留（在标题句内）
 
     def test_max_themes_cap_and_other_bucket(self):
         items = self._items() + [
@@ -3421,7 +3457,7 @@ class Jin10SummaryTest(unittest.TestCase):
 
 
 class Jin10CardTest(_HeatmapOn, unittest.TestCase):
-    """「金十快讯」主题速览卡（jin10 参数）：无报告省略、无链接/无原文、分主题概括、位置。"""
+    """「金十快讯」主题速览卡（jin10 参数）：无报告省略、无链接、标题转文字分主题概括、位置。"""
 
     def _brief(self):
         return {"金十数据": [{"title": "半导体板块大涨", "url": ""}]}
@@ -3450,8 +3486,8 @@ class Jin10CardTest(_HeatmapOn, unittest.TestCase):
                                  max_length=100000)
         self.assertNotIn('<span class="tag">金十快讯</span>', out)
 
-    def test_no_links_no_original_text(self):
-        """改版口徑：卡片只給分主題概括——不掛原文鏈接、不貼原文、不標星、不帶來源尾巴。"""
+    def test_no_links_headline_to_text(self):
+        """改版口徑：卡片只給分主題概括——標題轉文字進概括、不貼全文、不掛原文鏈接、不標星、不帶來源尾巴。"""
         out = sources.build_html(self._brief(), jin10=self._jin10(),
                                  max_length=100000)
         seg = self._jin10_seg(out)
@@ -3460,9 +3496,10 @@ class Jin10CardTest(_HeatmapOn, unittest.TestCase):
         self.assertIn("截至 14:21", seg)
         self.assertNotIn("flash.jin10.com", seg)        # 不掛原文鏈接
         self.assertNotIn("<a href", seg)
-        self.assertNotIn("测试正文内容", seg)             # 不貼原文
+        self.assertIn("测试正文内容", seg)             # 標題清洗後轉文字進概括
         self.assertNotIn("中国铁建电池包批量下线", seg)
-        self.assertNotIn("第二条快讯", seg)
+        self.assertNotIn("金十数据12月13日讯", seg)        # 訊頭不進概括
+        self.assertIn("第二条快讯", seg)                  # 無標題條目取正文首句
         self.assertNotIn("<b>★</b>", seg)                 # 不標星，重要性寫進概括句
         self.assertNotIn("人民财讯", seg)                 # 不顯示來源尾巴
         self.assertIn("其他动态", seg)                    # 無主題命中歸「其他動態」
@@ -3479,7 +3516,7 @@ class Jin10CardTest(_HeatmapOn, unittest.TestCase):
         self.assertNotIn("来源 公开快讯", seg)
         self.assertNotIn("flash.jin10.com", seg)
         self.assertNotIn("<b>★</b>", seg)
-        self.assertNotIn("公开快讯条", seg)               # 原文不回顯
+        self.assertIn("公开快讯条", seg)               # 兜底條目標題同樣轉文字
 
     def test_position_between_ah_and_heatmap(self):
         out = sources.build_html(self._brief(), jin10=self._jin10(),
@@ -3517,7 +3554,7 @@ class Jin10CardTest(_HeatmapOn, unittest.TestCase):
         seg = self._jin10_seg(out)
         self.assertLessEqual(seg.count('class="jin10-sum"'), 6)
         self.assertIn("半导体", seg)                      # 入选主题有代表即可（同票按最新排序截断）
-        self.assertNotIn("鲍威尔称通胀仍处高位", seg)     # 原文句不回顯
+        self.assertIn("英伟达芯片订单暴增", seg)     # 標題轉文字進概括（入選組）
         self.assertNotIn("flash.jin10.com", seg)
         # 摘要档（容量极小）收敛到 2 个主题行
         small = sources.build_html(self._brief(),

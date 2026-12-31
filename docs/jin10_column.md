@@ -15,9 +15,8 @@
 - **条目口径**：`{time, content, url, title?, source?, important?}`，时间倒序原样透传不改写；
   **空内容条目（VIP 锁定等）直接跳过，不编造标题**；`title` 仅在与 `content` 并存时携带。
 - **渲染口径（2026-12-31 改版）**：数据内生 `url` 仍保留在接口 `items` 里，但页面与推送
-  **只渲染分主题概括**（`sources.jin10_theme_summaries`）：不贴原文、不挂链接、不标星、
-  不显示来源尾巴；重要性并入概括句（「里面有重要消息」）。概括只用条目内出现过的
-  关键词、方向词与数字重组短句，绝不推算补值。
+  **只渲染分主题概括**（`sources.jin10_theme_summaries`）：把条目标题转成文字内容（优先 title，否则正文前两句，清洗【】标签/讯头），不贴全文、不挂链接、不标星、
+  不显示来源尾巴；重要性并入概括句（「里面有重要消息」）。数字只出现在标题句内，绝不推算补值。
 - 缓存：`flash_report()` 进程内 **300s**（快讯有时效性），失败同样入缓存；`clear_cache()` 供测试。
 - CLI：`python3 jin10_feeds.py --check [--json]`（0=成功，1=失败）。
 
@@ -53,7 +52,7 @@
 | 文件 | 用例 |
 |---|---|
 | `test_jin10_feeds.py`（新，第 16 个门禁文件） | 11：兜底解析（detail 映射/source/important/VIP 用 title）、坏载荷、双失败错误链、MCP 成功（两跳 + Bearer）、RPC 错降级、HTTP/工具错、业务 status 降级、缓存复用/force/失败缓存、limit 夹取、CLI 退出码 |
-| `test_sources.py` `Jin10SummaryTest` + `Jin10CardTest` | 分主题概括（组内计数/情绪/最新时间、数字只出条目、无套话）；卡不含原文/链接/星/来源尾巴、位置在热力图前、主题行数随容量档 6/4/2 收敛 |
+| `test_sources.py` `Jin10SummaryTest` + `Jin10CardTest` | 标题转文字分主题概括（组内计数/情绪/最新时间、标题前两句进概括、第三句长尾不贴、开头套话清洗、数字只出条目）；卡不挂链接/不标星/无来源尾巴、位置在热力图前、主题行数随容量档 6/4/2 收敛 |
 | `test_server.py` | 1：`GET /api/jin10` 形状契约（200 + ok/items/via/error；ok 时 via ∈ mcp/newest） |
 | `test_push_gate.py` | 1：`JIN10` 开 + 夹具 → 推送正文带金十快讯卡；两处 setUp 隔离 `JIN10=0` |
 

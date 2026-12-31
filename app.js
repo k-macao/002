@@ -1330,7 +1330,7 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
       if(summaryEl){
         summaryEl.innerHTML=summaries.length
           ?`金十数据实时快讯流 <mark class="num">${data.n||data.items.length}</mark> 条`
-            +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}），已按主题概括，只看数据本身的分主题总结，不贴原文、不挂链接；空内容条目（VIP 锁定等）跳过不编造。`
+            +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}），已按主题把标题转成文字概括，不贴全文、不挂链接；空内容条目（VIP 锁定等）跳过不编造。`
           :`金十数据实时快讯流 <mark class="num">${data.n||data.items.length}</mark> 条`
             +`（截至 ${esc(asOf.slice(0,16).replace('T',' '))}，来源 ${esc(viaLabel)}）。`
             +`内容与时间原样透传，链接回指金十原文；空内容条目（VIP 锁定等）跳过不编造。`;

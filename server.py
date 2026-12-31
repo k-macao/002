@@ -365,7 +365,7 @@ class Handler(SimpleHTTPRequestHandler):
                 report = jin10_feeds.flash_report()
             except Exception as error:
                 return self.send_json(HTTPStatus.OK, {"error": str(error)})
-            # 分主题概括随接口下发（页面只渲染概括：不贴原文、不挂链接）；
+            # 分主题概括随接口下发（页面只渲染概括：标题转文字、不挂链接）；
             # 概括失败不影响 items 主数据，页面回退旧列表渲染。
             if isinstance(report, dict) and report.get("ok") and report.get("items"):
                 try:

@@ -65,6 +65,21 @@ def em_kline_payload(n=140):
     return {"data": {"klines": klines}}
 
 
+def tx_kline_payload(code, n=140):
+    """腾讯公开日K载荷（qfqday 行），与 _parse_tx_kline 契约一致。"""
+    import datetime
+    days = []
+    day = datetime.date(2026, 12, 30)
+    while len(days) < n:
+        if day.weekday() < 5:
+            days.append(day.isoformat())
+        day -= datetime.timedelta(days=1)
+    days.reverse()
+    rows = [[d, "10.0", f"{10 + i * 0.01:.2f}", "10.5", "9.5", str(1000 + i * 10)]
+            for i, d in enumerate(days)]
+    return {"data": {code: {"qfqday": rows}}}
+
+
 def make_get_json():
     """公开源兜底注入桩：不打网络，恒返回满额日K。"""
     calls = []
@@ -349,6 +364,33 @@ class OverviewTest(unittest.TestCase):
                 self.assertEqual(pair[side]["adjustment"], "qfq")
                 self.assertTrue(pair[side]["week"])
         self.assertEqual(len(fake_get.calls), 60)
+
+    def test_public_fallback_tencent_when_eastmoney_down(self):
+        """东财公开日K全失败（Actions 出口常见）→ 腾讯公开日K补齐量价 30 对。"""
+        os.environ[m.PUBLIC_FALLBACK_ENV] = "1"
+        seen = []
+
+        def fake_get(url, params=None, timeout=6.0):
+            seen.append(url)
+            if "push2his" in url:
+                raise RuntimeError("em unreachable")
+            code = str((params or {}).get("param") or "").split(",")[0]
+            return tx_kline_payload(code)
+
+        m.GET_JSON = fake_get
+        m.POST_JSON = make_post()          # 无 token 时不应被调用到
+        report = m.overview()
+        self.assertTrue(report["ok"], report)
+        ah = report["ah_vp"]
+        self.assertEqual(ah["n_pairs"], 30)
+        self.assertEqual(ah["complete_pairs"], 30)
+        self.assertEqual(ah["public_sides"], 60)
+        self.assertEqual(ah["sina_sides"], 0)
+        for pair in ah["pairs"]:
+            for side in ("a", "h"):
+                self.assertEqual(pair[side]["source"], "腾讯财经")
+                self.assertTrue(pair[side]["week"])
+        self.assertTrue(any("push2his" in u for u in seen))   # 东财先试、失败再换腾讯
 
     def test_kline_tool_fail_public_fallback_fills(self):
         """MCP 日K工具全失败但会话在 → 公开源逐侧补齐，量价组不缺席。"""
