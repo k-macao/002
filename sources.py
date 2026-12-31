@@ -7058,10 +7058,17 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         sub_bits = [f"{total} 条", f"{len(groups)} 个主题"]
         if hhmm:
             sub_bits.append(f"截至 {hhmm}")
-        rows = "".join(
-            f'<div class="jin10-sum"><b>{_esc(g["theme"])}</b> {_esc(g["summary"])}</div>'
-            for g in groups
-        )
+        row_html = []
+        for i, g in enumerate(groups):
+            divider = "" if i == 0 else f"border-top:1px dashed {rule};"
+            row_html.append(
+                f'<div class="jin10-sum" style="display:grid;'
+                f'grid-template-columns:4.5em minmax(0,1fr);gap:6px;padding:4px 0;'
+                f'font-size:12px;line-height:1.55;{divider}">'
+                f'<b style="font-weight:800;">{_esc(g["theme"])}</b>'
+                f'<span>{_esc(g["summary"])}</span></div>'
+            )
+        rows = "".join(row_html)
         return (f'<div class="card"><div class="hdr"><span class="tag">金十快讯</span>'
                 f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
                 f'<section id="jin10Summary">{rows}</section></div>')
