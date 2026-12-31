@@ -8,6 +8,8 @@ POST /api/run 推送前闸门与 ``push_brief.py`` 相同：
 大盘数据非最新 → 409；敏感词检测未通过 → 422；去 AI 味严格模式拦截 → 422。
 闸门顺序：大盘新鲜度 → 敏感词快讯过滤 → **去 AI 味体检 + 改写** → 敏感词终检 → 推送。
 推送默认一对一（只发给 token 所属账号）；显式设 PUSHPLUS_TOPIC=oai.1 才是一对多群组推送。
+视觉风格：每次推送随机套用 Retro Design System 的 53 套主题之一（RETRO_THEME=random）；
+RETRO_THEME=off 可回退原样式，RETRO_THEME=<slug|编号> 可指定。主题信息随响应返回并写入日志。
 诊断：GET /api/market、GET /api/sensitive。
 
 去 AI 味（Hallmark 反 AI-slop 静态闸门，规则取自 GitHub 上 Nutlope/hallmark，MIT）：
@@ -57,6 +59,7 @@ import deepseek_search
 import hallmark_deai
 import humanizer_zh
 import quant_daily
+import retro_themes
 import sensitive
 import sources
 
@@ -631,8 +634,15 @@ class Handler(SimpleHTTPRequestHandler):
                           f"errors={cand.get('errors') or '-'}", flush=True)
             except Exception as error:
                 print(f"新浪MCP取数跳过：{error}", flush=True)
+        # 每次手动推送同样只抽一套主题；后续闸门与重试不换肤。
+        retro_theme = retro_themes.theme_for_push()
+        if retro_theme:
+            print(f"视觉风格：Retro Design System · {retro_theme['name']} "
+                  f"（{retro_theme['slug']}）", flush=True)
+        else:
+            print("视觉风格：原现代金融 App 样式（RETRO_THEME=off）", flush=True)
         content = sources.build_html(brief, review=sources.analyze_ashare(market_payload["market"]),
-                                     sina_mcp=sina_mcp)
+                                     sina_mcp=sina_mcp, retro_theme=retro_theme)
 
         # ── 推送前检查：去 AI 味（与 push_brief.py 同一套闸门，规则取自 Nutlope/hallmark）──
         # 支持前端临时切换模式：POST body {"deai_mode": ..., "humanizer_mode": ...}。
@@ -721,7 +731,10 @@ class Handler(SimpleHTTPRequestHandler):
         except (URLError, TimeoutError, json.JSONDecodeError) as error:
             return self.send_json(HTTPStatus.BAD_GATEWAY, {"message": f"PushPlus 请求失败：{error}"})
 
-        return self.send_json(HTTPStatus.OK, {"message": "简报已推送至 PushPlus"})
+        return self.send_json(HTTPStatus.OK, {
+            "message": "简报已推送至 PushPlus",
+            "theme": retro_themes.public_theme(retro_theme),
+        })
 
     def send_text(self, status, body: str, content_type: str = "text/plain; charset=utf-8"):
         payload = body.encode("utf-8")

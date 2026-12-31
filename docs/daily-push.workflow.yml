@@ -39,6 +39,9 @@ jobs:
           ALPHAPILOT_CLIENT_SECRET: ${{ secrets.ALPHAPILOT_CLIENT_SECRET }}
           ALPHAPILOT_DATA_TOOL: ${{ vars.ALPHAPILOT_DATA_TOOL }}
           ALPHAPILOT_CODE_TOOL: ${{ vars.ALPHAPILOT_CODE_TOOL }}
+          # 视觉风格：每次推送随机套用 Retro Design System 53 套主题之一；
+          # off=关闭，或填 slug / 编号指定。见 docs/retro_theme.md。
+          RETRO_THEME: random
           # 推送前「去 AI 味」两层闸门（见 docs/hallmark_deai.md 与 docs/humanizer_zh.md）：
           DEAI_MODE: polish
           HUMANIZER_MODE: polish

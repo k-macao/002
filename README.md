@@ -82,6 +82,7 @@ PUSHPLUS_TOKEN=xxx python3 push_brief.py
 相关环境变量（推送容量 / 测试 / 应急）：
 
 - `PUSHPLUS_MEMBER=0`：**推送容量口径**。默认即按 PushPlus 会员的 **10 万字** 上限生成（留 2,000 字符安全余量 → 98,000 字符，每个数据源最多 20 条）；普通/实名账号（2 万字上限）显式设为 `0` 即退回精选口径（19,500 字符 · 每源 3 条）。
+- `RETRO_THEME=random`：**每次推送随机套用 Retro Design System 主题**。默认 `random` 从 53 套主题中等概率抽一套，同一轮分页共用；`off` 关闭主题，`02-windows-95` 或 `2` 指定某一套（slug / 编号，联调用）。手动 `POST /api/run` 与定时 `push_brief.py` 行为一致，成功响应与日志会记录本次主题。详见 `docs/retro_theme.md`。
 - `PUSHPLUS_TOPIC=oai.1`：**推送模式**。默认**留空 = 一对一**（只发给 token 所属账号自己）；显式填群组编码才切回一对多群组推送（GitHub Actions 需在 `daily-push.yml` 的 `env:` 下加这一行，仓库 Secrets 里存值也可以）。
 - `PUSHPLUS_MAX_CHARS=98000`：自定义单条推送字符上限（覆盖上面的会员/普通默认值；超上限时自动逐级收敛每源条数，保证发得出去）。
 - `PUSHPLUS_ITEMS_PER_SOURCE=20`：推送口径里每个数据源最多展示条数（`all` = 抓到的全部快讯）。注意：「全网快讯」卡片当前已隐藏（`sources.NEWS_CARD_ENABLED = False`），该变量只影响抓取与分析口径；把开关打开后，卡片固定按 **每源 3 条** 输出（`sources.NEWS_ITEMS_PER_SOURCE`），且只能往下压（如设 `1` 即每源 1 条）。
@@ -118,5 +119,6 @@ PUSHPLUS_TOKEN=xxx python3 push_brief.py
 - **「金十快讯」独立栏目（2026-12-13）**：金十数据实时快讯流接入页面 `#jin10Section` 与推送「金十快讯」卡（信息验证层：选股之后、全网快讯之前）。数据链三级降级：`J10_TOKEN`（GitHub secret `j10_token`）走金十 MCP 开放平台 `list_flash`（每页 20 条）→ 无 token 退回公开最新快讯 `flash_newest.js` → 都失败整卡省略；空内容（VIP 锁定）条目跳过不编造；页面默认全量全文（最多 50 条，小字号时间轴排版，可切换分主题概括），推送仍只渲染分主题概括（标题转文字，不贴全文、不挂链接），主题数随容量档 6/4/2 收敛。内容超单页上限时推送侧按既有机制自动分页，口径见 `docs/jin10_column.md`。
 - **同花顺覆盖审查第二批（2026-12-12）**：看盘新增「估值温度」维度（30 只大盘篮子 PE/PB 中位与区间，只报指标不作高低估结论）与「异动解读」尾注（大涨/大跌/快速拉升/快速下挫，与涨停池·东财广度去重）；板块机会卡尾新增「龙虎榜佐证」行（最近交易日盘后榜净买 Top3）。无 key 全部降级不阻塞，口径见 `docs/hithink_coverage.md`。
 - **推送分页（2026-12-12）**：正文超单页上限（会员 10 万字 / 普通 2 万字）时不再靠容量收敛砍内容，而是按顶层卡片边界切成 N 页逐页发送，每页带「第 i/N 页」页眉与标题后缀；单页装得下时行为逐字节不变。完整版按 600,000 构建上限全量渲染，分页在发送侧做，见 `docs/ah_pairs.md` 第三节。
+- **每次推送随机套用 Retro Design System（2026-12-31）**：推送正文接入 [NovusGFX/retro-design-system](https://novusgfx.github.io/retro-design-system/) 的 53 套复古视觉语言，定时推送与 `POST /api/run` 每次只随机抽一套，整轮分页共用；颜色、字体、边框、背景纹理等装饰层随机，新闻和分析内容不改。主题只用内联静态 CSS 与本地字体，不加载第三方资源；正文 / 次级文字对比度不低于 4.5:1。默认随机，`RETRO_THEME=off` 回退原现代金融 App 样式，`RETRO_THEME=<slug|编号>` 可指定调试。目录、接入点与授权见 `docs/retro_theme.md`。
 
 数据仅供参考，不构成投资建议。
