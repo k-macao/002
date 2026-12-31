@@ -73,7 +73,7 @@ API_URL = os.environ.get("PUSHPLUS_API_URL", "https://www.pushplus.plus/send")
 TOPIC = os.environ.get("PUSHPLUS_TOPIC", "").strip()
 # 推送标题：脚本定时推送与本地服务 POST /api/run 手动推送共用同一常量，
 # 改一处两条链路同步（原 PR #40 的结构性改进，标题值随当前口径）。
-PUSH_TITLE = "章鱼 AI·全景分析（对冲组合002）"
+PUSH_TITLE = "八爪 AI·全景分析（对冲组合002）"
 SOURCES = sources.SOURCES
 
 # PushPlus 官方返回码 → 排查建议（https://www.pushplus.plus/doc/guide/code.html）
@@ -260,7 +260,7 @@ def paginate_content(content: str, cap: int) -> list[str]:
         banner = (
             f'<div style="margin:0 0 6px;padding:5px 8px;border:1px dashed #b5b5b5;'
             f'border-radius:6px;font-size:11px;color:#555;text-align:center;'
-            f'font-weight:700;">章鱼 AI·全景分析 · 第 {page_no}/{total} 页'
+            f'font-weight:700;">八爪 AI·全景分析 · 第 {page_no}/{total} 页'
             f'（共 {total} 页，超长自动分页）</div>'
         )
         result.append(head + banner + "".join(chunk) + close)

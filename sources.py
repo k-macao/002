@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""章鱼 AI·全景分析 —— 六大板块 69 个数据源抓取采集器（零第三方依赖，仅标准库）。
+"""八爪 AI·全景分析 —— 六大板块 69 个数据源抓取采集器（零第三方依赖，仅标准库）。
 
 为什么这么设计
 ------------
@@ -7652,7 +7652,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
 
     # 「全网快讯」列表之后只保留免责声明与作者署名：原先的「调研方法」说明段
     # （多模型协同推理、模型清单那一大段注解文字）已按要求移除，推送内容与本地页面都不再展示。
-    author = "作者：章鱼 ai　　仅供参考，分析研究"
+    author = "作者：八爪 AI　　仅供参考，分析研究"
 
     # 参考截图的两个标志性构件：分段进度条（前两段柠檬绿）+ 8×3 点阵矩阵（点亮一簇）。
     seg_html = '<div class="seg"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div>'
@@ -8054,7 +8054,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div class="card-m">{seg_html}'
             f'<div class="cm-row"><div class="cm-body">'
             f'<div style="color:{muted};font-size:10px;margin-bottom:3px;">全网 AI 调研　/　境内 × 境外</div>'
-            f'<div style="color:{ink};font-size:20px;font-weight:800;">章鱼 AI·全景分析（对冲组合002）</div>'
+            f'<div style="color:{ink};font-size:20px;font-weight:800;">八爪 AI·全景分析（对冲组合002）</div>'
             f'<div style="color:{muted};font-size:11px;margin-top:4px;">对冲组合量化策略 · 全网 AI 调研境内外数据，由多个大模型混合部署。</div>'
             f'</div>{mtx_html}</div></div>'
             # 板块顺序按分析师晨报逻辑：结论（每日总结→量化仓位）→ 复盘（看盘→热力图→市场透视）

@@ -26,7 +26,7 @@ SLOPPY_HTML = (
     "body{overflow-x:hidden;min-height:100vh;background:#fff;}"
     "a{transition:all .3s;}</style>"
     "<div class='eyebrow'><span class='live-dot'></span>DAILY BRIEF</div>"
-    "<h1>章鱼 AI·<em>全景分析</em></h1>"
+    "<h1>八爪 AI·<em>全景分析</em></h1>"
     "<span class='sub'>✦ 40 个关键词 · 202 条线索 · 信号 77 条</span>"
     "<p>2026-10-27 成交额 1.2 万亿元，北向净流入 35 亿元。</p>"
     "<a href='https://example.com/news/42'>来源链接</a>"
@@ -173,9 +173,9 @@ class PolishTest(unittest.TestCase):
         self.assertNotIn("✦", rep["html"])
 
     def test_product_name_interpunct_is_preserved(self):
-        html = "<h1>章鱼 AI·全景分析</h1><span class='sub'>✦ 装饰</span>"
+        html = "<h1>八爪 AI·全景分析</h1><span class='sub'>✦ 装饰</span>"
         rep = hd.polish(html)
-        self.assertIn("章鱼 AI·全景分析", rep["html"])
+        self.assertIn("八爪 AI·全景分析", rep["html"])
 
     def test_balanced_removal_does_not_orphan_tags(self):
         html = ("<div class='kicker'>顶层<span class='inner'>内层</span>"
