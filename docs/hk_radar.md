@@ -1,12 +1,25 @@
-# 挖掘机技术哪家强？（港股七标的 · 含指数）
+# 挖掘机技术哪家强？（港股动态选股 · 含指数锚）
 
-> 新增独立栏目：**每次新鲜出炉挖掘 7 个港股标的（含 2 个核心指数）**，再推入内容栏目。数据范围覆盖过去 30 天（`2026-11-27 ~ 2026-12-27`）Reddit、GitHub、Hacker News、𝕏 及社区媒体/网络平台（富途牛牛、长桥、东方财富、新浪财经、Substack OrientInk 等）。
+> 独立栏目：**每次新鲜出炉从候选池动态选出港股高热标的**（默认 7 个：2 个锚定指数 + 5 只动态个股），再推入内容栏目。名单不再写死——由宽口径实时信号评分决定进出。数据范围覆盖过去 30 天 Reddit、GitHub、Hacker News、𝕏 及社区媒体/网络平台（富途牛牛、长桥、东方财富、新浪财经、Substack OrientInk 等）。
 
 ## 价格新鲜度（2026-12-30 修）
 
 下表「参考价/点位」是 `CURATED_TARGETS` 的**研究快照**（停在 12 月 24 日，仅作回退与备查）。此前推送/页面直接把快照价当价格行展示、栏目日期却按日滚动，导致 `09988.HK` 等价格看起来是当日价、其实已过期数日。现价格行先实时刷新：东方财富批量行情（`ulist`，指数市场位 100 / 个股 116）主源 → 腾讯证券批量行情备用，命中后写成 `HK$85.25（2026-12-30最新）` 样式并记 `price_live` / `price_source` / `price_as_of`，原快照保留在 `price_snapshot_ref`；两源皆失败才回退快照，并在价格行尾显式标「·研究快照（非实时）」，标题行报告刷新进度（`counts.prices_live`）。`discover_fresh`（推送与 `/api/hk-radar`）默认刷新；`build_report()` 离线路径不打网络、只给快照贴标注。价格缓存 `HK_RADAR_PRICE_TTL`（默认 600 秒，失败也缓存）、超时 `HK_RADAR_QUOTE_TIMEOUT`（默认 6 秒），注入点 `GET_JSON` / `GET_TEXT`（测试桩）。`ytd_ref` 仍为快照口径，其「截至 X 月 X 日」标注不变。
 
-## 一、7 个核心标的汇总（研究快照）
+## 动态选股架构（2026-12-30）
+
+选股从「写死 7 个」改为四层动态流水线（`discover_fresh` 每轮全程重算）：
+
+1. **目录层**：`CANDIDATE_POOL` 候选池共 35 个标的——核心 7（`core=True`，深度画像来自 `CURATED_TARGETS`，兼作先验与回退）+ 28 个动态候选（只登记代码/名称/主题/别名/ADR 代号，如泡泡玛特、比亚迪、宁德时代、安踏、友邦、石药、金沙中国等）。2 个指数标 `anchor=True`。
+2. **信号层**：`LIVE_SOURCES` 改宽口径查询（港股/恒生/HKEX，不再写死公司名绑架发现面），条目带时间戳（HN `created_at_i` / Reddit `created_utc` / GitHub `pushed_at`）。
+3. **评分层**（`_score_candidates`，分量随报告 `scores` / 每标的 `score_parts` 输出可审计）：标题经三通道匹配候选池——别名（拉丁词单词边界、中文子串）/ 港股代码直提（`09992.HK` 或五位补零码，裸四位不认以免年份误伤）/ 美股 ADR cashtag（`$BABA`）。单条权重 `(1+min(log1p(points),4)) × 时效衰减（7 天半衰期，下限 0.15）× 代码直提 1.5`；总分 = `2·log1p(总热度) + 跨平台共振（每多一平台 +1.5，封顶 4.5）+ 代码直提 1.5 + 核心先验 3.0 + 上期入选迟滞 2.0`。
+4. **选择层**（`_select_targets`）：指数锚定恒定入选居首；个股按总分 TopN（`HK_RADAR_TOP_N`，默认 7，钳制 3–12）；分数同分时核心优先、再按调研顺序。实时源全挂或零命中时按核心先验回退核心 7，模式如实标 `fallback_snapshot` / `selection=core_fallback`，不假装动态。
+
+- **新入选者画像**（`_dynamic_profile`）：只用目录信息 + 真实命中证据合成（讨论原题作催化、命中原文作来源链接），不编造基本面；价格无快照时标「无快照（非实时）」、`ytd_ref` 标「动态入选，无调研快照」，卡片带「动态入选」徽章与一句话`selection_reason`。
+- **历史记忆**：每期动态清单落盘 `hk_radar_history.json`（`gitignore` 运行时状态，`HK_RADAR_HISTORY=0` 可关，`HK_RADAR_HISTORY_PATH` 可改路径；Actions 由 `daily-push.yml` cache 跨运行累计，与 `radar_history.json` 同惯例）。上期入选者 +2.0 迟滞分，防止名单每轮跳动。
+- **入口**：`discover_fresh`（推送卡与 `/api/hk-radar`）每次全程动态选股；`build_report()` 仍是离线静态快照路径（核心 7，仅静态页生成时用）。
+
+## 一、核心 7 标的汇总（研究快照 · 先验与回退锚）
 
 | 排名 | 标的 | 代码 | 类型 | 参考价/点位 | 30 天核心讨论主线 |
 |---:|---|---|---|---|---|
@@ -22,15 +35,16 @@
 
 | 入口 | 说明 |
 |---|---|
-| `hk_radar.py` | 纯标准库核心模块：7 个标的结构化快照、实时公开源探测、HTML 片段与 AI 提示词 |
-| `python3 hk_radar.py --prompt` | 输出可喂给任意大模型的周报提示词 |
+| `hk_radar.py` | 纯标准库核心模块：候选池目录（35）+ 核心 7 结构化快照、宽口径实时信号扫描、四层动态选股、HTML 片段与 AI 提示词 |
+| `python3 hk_radar.py --prompt` | 输出可喂给任意大模型的周报提示词（基于本期动态清单） |
 | `python3 hk_radar.py --html` | 输出 `#hkRadarSection` HTML 片段 |
-| `GET /api/hk-radar` | 返回 JSON 报告（加 `?live=1` 同时探测 Hacker News / GitHub / Reddit） |
+| `GET /api/hk-radar` | 返回 JSON 报告（默认动态选股 + 实时价格；`?force=0` 复用短期信号缓存） |
 | `GET /api/hk-radar?format=prompt` | 返回纯文本 AI 提示词 |
 | `index.html` `#hkRadarSection` | 页面静态快照卡片（紧跟 `#indieRadarSection` 之后） |
 
 ## 三、诚实边界
 
-- 实时探测源在无外网或未配置 `X_BEARER_TOKEN` 时，如实返回 `error` / `timeout` / `skipped`，不编造数据。
+- 实时探测源在无外网或未配置 `X_BEARER_TOKEN` 时，如实返回 `error` / `timeout` / `skipped`，不编造数据；全源不可用时选股回退核心 7 并标 `fallback_snapshot`。
+- 动态入选个股的画像只由真实命中证据合成（讨论原题/原文链接），无调研快照的价格/年内涨幅如实标「无快照」「无调研快照」，不套用核心标的的数字。
 - 所有涨跌幅与估值分位均来自已标注的公开报道链接；价格行优先取实时行情（标注来源/日期），取不到时回退研究快照并明确标「非实时」。不构成投资建议。
 - GitHub Pages 静态页 `index.html` 的 `#hkRadarSection` 是生成时快照（无服务端实时取数时即停在生成日价格）；带服务运行（推送/`/api/hk-radar`）时价格为实时刷新值，两者以价格行内的「最新」/「非实时」标注区分。

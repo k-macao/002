@@ -7502,10 +7502,10 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         return section + lines
 
     def _render_hk_radar(level: int = 2) -> str:
-        """「挖掘机技术哪家强？」推送卡片：每次新鲜出炉挖掘 7 个港股标的（含指数）。
+        """「挖掘机技术哪家强？」推送卡片：候选池动态选股（含指数锚），每次新鲜出炉。
 
-        ``level=2`` 展示全部 7 个标的与催化/风险；``level=1`` 展示全部 7 个标的简版；
-        ``level=0`` 只留栏目标题与一句话结论。
+        ``level=2`` 展示全部标的与催化/风险/入选理由；``level=1`` 展示全部标的简版；
+        ``level=0`` 只留栏目标题与一句话结论。标的数随动态选股（``HK_RADAR_TOP_N``）变化。
         """
         if not HK_RADAR_ENABLED:
             return ""
@@ -7528,7 +7528,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         rows = []
         if level >= 1:
             for t in targets:
-                badge = "指数" if t.get("kind") == "index" else "个股"
+                if t.get("kind") == "index":
+                    badge = "指数"
+                elif t.get("dynamic"):
+                    badge = "个股·动态入选"
+                else:
+                    badge = "个股"
                 line = (
                     f'<div style="padding:6px 0;border-top:1px dashed {rule};font-size:12px;line-height:1.5;">'
                     f'<b>{t.get("rank")}. {_esc(t.get("name"))}</b> '
@@ -7539,13 +7544,18 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                         f'<div style="color:{ink};margin-top:2px;">{_esc(t.get("thesis"))}</div>'
                         f'<div style="color:{muted};font-size:11px;">催化：{_esc(t.get("catalyst"))}</div>'
                     )
+                    if t.get("selection_reason"):
+                        line += (
+                            f'<div style="color:{muted};font-size:11px;">入选理由：{_esc(t.get("selection_reason"))}</div>'
+                        )
                 line += '</div>'
                 rows.append(line)
+        total_targets = (rep.get("counts") or {}).get("targets") or len(targets)
         return (
             f'<div style="margin:10px 0 0;padding:12px 14px;background:{paper_lift};border:1px solid {rule};border-radius:10px;">'
             f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
             f'<b style="font-size:14px;color:{ink};">{col}</b>'
-            f'<span style="font-size:11px;color:{muted};">{as_of} · 7 个标的（含指数）</span>'
+            f'<span style="font-size:11px;color:{muted};">{as_of} · {total_targets} 个标的（含指数）</span>'
             f'</div>'
             f'<div style="font-size:12px;color:{ink};line-height:1.5;margin-bottom:4px;">{headline}</div>'
             + "".join(rows)
