@@ -3366,8 +3366,62 @@ class HithinkCoverageTest(_HeatmapOn, unittest.TestCase):
         self.assertNotIn("龙虎榜佐证", out2)
 
 
+class Jin10SummaryTest(unittest.TestCase):
+    """jin10_theme_summaries：分主题重组概括——不回显原文、数字只取自条目。"""
+
+    def _items(self):
+        return [
+            {"time": "2026-12-13T14:21:23+08:00",
+             "content": "黄金价格大涨1.28%，报4520美元/盎司，再创历史新高",
+             "url": "https://flash.jin10.com/detail/1", "important": 1},
+            {"time": "2026-12-13T13:02:00+08:00",
+             "content": "白银同步走高，银价上涨2.05%",
+             "url": "https://flash.jin10.com/detail/2"},
+            {"time": "2026-12-13T11:40:00+08:00",
+             "content": "美联储维持利率不变，鲍威尔称通胀仍处高位，降息预期后移",
+             "url": "https://flash.jin10.com/detail/3"},
+        ]
+
+    def test_groups_counts_mood_and_latest(self):
+        groups = sources.jin10_theme_summaries(self._items())
+        by_theme = {g["theme"]: g for g in groups}
+        self.assertEqual(by_theme["贵金属"]["count"], 2)
+        self.assertEqual(by_theme["美联储"]["count"], 1)
+        self.assertTrue(by_theme["贵金属"]["important"])
+        self.assertIn("整体偏强", by_theme["贵金属"]["summary"])   # 大涨/上涨/新高计票占优
+        self.assertEqual(by_theme["贵金属"]["latest"], "14:21")
+        self.assertIn("黄金", by_theme["贵金属"]["summary"])
+
+    def test_numbers_only_from_items(self):
+        import re as _re
+
+        pattern = r"[-+]?\d+(?:\.\d+)?\s*(?:%|％|个基点|亿美元|万亿美元|亿元|美元/桶|美元/盎司|元/吨|万吨|亿吨|点)"
+        src_nums = {_re.sub(r"\s+", "", n) for n in _re.findall(
+            pattern, " ".join(i["content"] for i in self._items()))}
+        for g in sources.jin10_theme_summaries(self._items()):
+            for num in _re.findall(pattern, g["summary"]):
+                self.assertIn(_re.sub(r"\s+", "", num), src_nums)
+
+    def test_no_raw_sentence_and_no_cliche(self):
+        items = [{"time": "2026-12-13T10:00:00+08:00",
+                  "content": "值得注意的是，原油价格单日暴涨5.6%，布伦特原油收于每桶82美元",
+                  "url": "https://flash.jin10.com/detail/9"}]
+        [g] = sources.jin10_theme_summaries(items)
+        self.assertNotIn("值得注意的是", g["summary"])      # 去套话
+        self.assertNotIn("原油价格单日暴涨", g["summary"])  # 原文句不回显
+        self.assertNotIn("flash.jin10.com", g["summary"])
+        self.assertIn("5.6%", g["summary"])                 # 关键数字保留
+
+    def test_max_themes_cap_and_other_bucket(self):
+        items = self._items() + [
+            {"time": "2026-12-13T09:00:00+08:00", "content": "周末天气晴好，适合出行", "url": ""}]
+        self.assertLessEqual(len(sources.jin10_theme_summaries(items, max_themes=2)), 2)
+        full = sources.jin10_theme_summaries(items)
+        self.assertIn("其他动态", {g["theme"] for g in full})
+
+
 class Jin10CardTest(_HeatmapOn, unittest.TestCase):
-    """「金十快讯」独立栏目卡（jin10 参数）：无报告省略、行数据/链接/档位收敛、位置。"""
+    """「金十快讯」主题速览卡（jin10 参数）：无报告省略、无链接/无原文、分主题概括、位置。"""
 
     def _brief(self):
         return {"金十数据": [{"title": "半导体板块大涨", "url": ""}]}
@@ -3396,29 +3450,36 @@ class Jin10CardTest(_HeatmapOn, unittest.TestCase):
                                  max_length=100000)
         self.assertNotIn('<span class="tag">金十快讯</span>', out)
 
-    def test_rows_links_and_header(self):
+    def test_no_links_no_original_text(self):
+        """改版口徑：卡片只給分主題概括——不掛原文鏈接、不貼原文、不標星、不帶來源尾巴。"""
         out = sources.build_html(self._brief(), jin10=self._jin10(),
                                  max_length=100000)
-        self.assertIn('<span class="tag">金十快讯</span>', out)
-        self.assertIn("3 条", out)
-        self.assertIn("截至 14:21", out)
-        self.assertIn("来源 金十 MCP", out)
-        # 链接只来自条目 url；★ / 来源仅在自带字段时出现
-        self.assertIn('href="https://flash.jin10.com/detail/20261213142123490800"', out)
-        self.assertIn("<b>★</b>", out)
-        self.assertIn("人民财讯", out)
-        # 无 url 条目纯文本，不造链接
-        self.assertNotIn('href=""', out)
-        self.assertIn("第二条快讯", out)
+        seg = self._jin10_seg(out)
+        self.assertIn('<span class="tag">金十快讯</span>', seg)
+        self.assertIn("3 条", seg)
+        self.assertIn("截至 14:21", seg)
+        self.assertNotIn("flash.jin10.com", seg)        # 不掛原文鏈接
+        self.assertNotIn("<a href", seg)
+        self.assertNotIn("测试正文内容", seg)             # 不貼原文
+        self.assertNotIn("中国铁建电池包批量下线", seg)
+        self.assertNotIn("第二条快讯", seg)
+        self.assertNotIn("<b>★</b>", seg)                 # 不標星，重要性寫進概括句
+        self.assertNotIn("人民财讯", seg)                 # 不顯示來源尾巴
+        self.assertIn("其他动态", seg)                    # 無主題命中歸「其他動態」
+        self.assertIn("里面有重要消息", seg)              # important 條目並入概括
 
-    def test_fallback_via_label_and_no_star(self):
+    def test_fallback_still_no_links_no_star(self):
         items = [{"time": "2026-12-13 14:21:23", "content": "公开快讯条",
                   "url": "https://flash.jin10.com/detail/9"}]
         out = sources.build_html(self._brief(),
                                  jin10=self._jin10(via="newest", items=items, n=1),
                                  max_length=100000)
-        self.assertIn("来源 公开快讯", out)
-        self.assertNotIn("<b>★</b>", out)
+        seg = self._jin10_seg(out)
+        self.assertIn('<span class="tag">金十快讯</span>', seg)
+        self.assertNotIn("来源 公开快讯", seg)
+        self.assertNotIn("flash.jin10.com", seg)
+        self.assertNotIn("<b>★</b>", seg)
+        self.assertNotIn("公开快讯条", seg)               # 原文不回顯
 
     def test_position_between_ah_and_heatmap(self):
         out = sources.build_html(self._brief(), jin10=self._jin10(),
@@ -3435,22 +3496,34 @@ class Jin10CardTest(_HeatmapOn, unittest.TestCase):
         end = text.index(marker, start) if marker in text[start:] else len(text)
         return text[start:end]
 
-    def test_level_row_cap(self):
-        # 容量档收敛：全文档最多 10 行（12 条夹具验证封顶）
-        items = [{"time": "2026-12-13T14:00:00+08:00",
-                  "content": f"快讯{i}", "url": ""} for i in range(12)]
+    def test_theme_row_cap_by_level(self):
+        # 主题数随容量档收敛：深度档最多 6 个主题行，摘要档（容量极小）最多 2 行
+        contents = [
+            "美联储利率决议维持不变，鲍威尔称通胀仍处高位",
+            "黄金价格上涨，白银同步走高",
+            "英伟达芯片订单暴增，半导体景气继续上行",
+            "AI 大模型新版本发布，算力需求进一步扩大",
+            "伊朗局势再度升级，霍尔木兹海峡航运受阻",
+            "诺和诺德减肥药临床三期数据公布",
+            "楼市销售回暖，房价企稳迹象出现",
+            "零售消费增长，电商平台大促开启",
+        ]
+        items = [{"time": f"2026-12-13T{8 + i:02d}:00:00+08:00",
+                  "content": c, "url": f"https://flash.jin10.com/detail/{i}"}
+                 for i, c in enumerate(contents)]
         out = sources.build_html(self._brief(),
-                                 jin10=self._jin10(items=items, n=12),
+                                 jin10=self._jin10(items=items, n=len(items)),
                                  max_length=100000)
         seg = self._jin10_seg(out)
-        self.assertEqual(seg.count('<div class="ev">'), 10)
-        self.assertIn("快讯9", seg)
-        self.assertNotIn("快讯10", seg)               # 第 11 条起不渲染
-        # 摘要档（容量极小）收敛到 3 行
+        self.assertLessEqual(seg.count('class="jin10-sum"'), 6)
+        self.assertIn("半导体", seg)                      # 入选主题有代表即可（同票按最新排序截断）
+        self.assertNotIn("鲍威尔称通胀仍处高位", seg)     # 原文句不回顯
+        self.assertNotIn("flash.jin10.com", seg)
+        # 摘要档（容量极小）收敛到 2 个主题行
         small = sources.build_html(self._brief(),
-                                   jin10=self._jin10(items=items, n=12),
+                                   jin10=self._jin10(items=items, n=len(items)),
                                    max_length=4000)
-        self.assertLessEqual(self._jin10_seg(small).count('<div class="ev">'), 3)
+        self.assertLessEqual(self._jin10_seg(small).count('class="jin10-sum"'), 2)
 
 
 class AhCardTest(unittest.TestCase):
