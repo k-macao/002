@@ -24,9 +24,9 @@
 
 | 位置 | 行为 |
 |---|---|
-| 页面 | `index.html #jin10Section`（A+H 溢价看板与情绪热力图之间）+ `app.js` 拉 `api/jin10` 渲染服务端分主题概括（`summaries`，最多 6 个主题；接口无概括时回退旧列表）；静态托管保留骨架与口径说明 |
+| 页面 | `index.html #jin10Section`（信息验证层：挖掘机选股之后、独立雷达之前，与推送同口径）+ `app.js` 拉 `api/jin10` 渲染服务端分主题概括（`summaries`，最多 6 个主题；接口无概括时回退旧列表）；静态托管保留骨架与口径说明 |
 | 接口 | `GET /api/jin10` → `jin10_feeds.flash_report()`（模块内 300s 缓存）+ 附带 `summaries` 分主题概括（`sources.jin10_theme_summaries`） |
-| 推送卡 | `push_brief.main()` 预先 `flash_report()`（**`JIN10=0` 关闭**）→ `build_html(jin10=...)`，插在 **A+H 看板之后、情绪热力图之前**；分主题概括渲染，主题数随容量档 **6/4/2** 收敛；表头 sub 带 `N 条 · K 个主题 · 截至 HH:MM`；概括段 `section#jin10Summary` 受 meta_text 保护不被切残 |
+| 推送卡 | `push_brief.main()` 预先 `flash_report()`（**`JIN10=0` 关闭**）→ `build_html(jin10=...)`，位于信息验证层（**框架/机会/选股之后、全网快讯之前**）；分主题概括渲染，主题数随容量档 **6/4/2** 收敛；表头 sub 带 `N 条 · K 个主题 · 截至 HH:MM`；概括段 `section#jin10Summary` 受 meta_text 保护不被切残 |
 | workflow | `.github/workflows/daily-push.yml` 注入 `J10_TOKEN: ${{ secrets.j10_token }}` |
 
 ## 三、分页（与全站同一机制）
