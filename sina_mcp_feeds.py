@@ -30,8 +30,8 @@ A+H 量价（2026-12-13 三轮探针）：``globalStockKlineDaily``
 公开源兜底（2026-12-30 修）：此前 MCP 会话不可用（token 缺失/过期/端点异常）且
 AlphaPilot 未配置时，整份报告 ok=False，微信推送里「A+H 量价 30 对」整卡静默消失。
 现 A+H 日K 另有公开源兜底：新浪 MCP 主源 → 已授权 AlphaPilot 补缺 → 东方财富公开
-日K（push2his，fqt=1 前复权，与 MCP 同为 qfq 口径）逐侧补缺，侧级 `source` 如实
-标注；MCP 全灭时仅量价组可用公开源恢复（市场透视七组仍如实缺席）。开关
+日K（push2his，fqt=1 前复权）→ 腾讯公开日K（web.ifzq.gtimg.cn，qfq 复权）逐侧补缺
+（东财、腾讯均与 MCP 同为 qfq 口径），侧级 `source` 如实标注；MCP 全灭时仅量价组可用公开源恢复（七组仍如实缺席）。开关
 ``SINA_PUBLIC_FALLBACK=0`` 可关。会话失败不再短路整报，只有全部组都失败才 ok=False，
 且失败原因进 errors（含 session），推送侧打印诊断，不再静默丢卡。
 
@@ -106,6 +106,9 @@ POST_JSON = _http_post_json          # 测试注入点
 EM_KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 EM_UT = "fa5fd1943c7b386f172d6893dbfba10b"
 PUBLIC_SOURCE = "东方财富"
+TX_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"  # 腾讯公开日K（东财失联时兜底）
+TX_SOURCE = "腾讯财经"
+PUBLIC_SOURCES = (PUBLIC_SOURCE, TX_SOURCE)
 PUBLIC_FALLBACK_ENV = "SINA_PUBLIC_FALLBACK"
 PUBLIC_TIMEOUT = 6.0
 
@@ -552,6 +555,51 @@ def _fetch_public_side(pair: dict, side: str) -> dict:
             "source": PUBLIC_SOURCE, "adjustment": "qfq"}
 
 
+def _parse_tx_kline(payload, code: str) -> list[dict]:
+    """腾讯公开日K载荷 → 按日期升序的 ``[{day, close, volume}]``（与 _parse_em_kline 同形状）。
+
+    行格式：[date, open, close, high, low, volume, ...]。
+    """
+    data = (payload or {}).get("data") or {}
+    node = data.get(code) if isinstance(data, dict) else None
+    rows = (node or {}).get("qfqday") or (node or {}).get("day") or []
+    bars = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, (list, tuple)) or len(row) < 6:
+            continue
+        day = str(row[0] or "").strip()
+        close, volume = _num(row[2]), _num(row[5])
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or close is None or close <= 0:
+            continue
+        bars.append({"day": day, "close": close,
+                     "volume": volume if volume is not None and volume >= 0 else None})
+    if not bars:
+        raise _McpError("tx kline no usable bars")
+    bars.sort(key=lambda b: b["day"])
+    unique = {}
+    for bar in bars:
+        unique[bar["day"]] = bar
+    return list(unique.values())
+
+
+def _fetch_tencent_side(pair: dict, side: str) -> dict:
+    """腾讯公开源单侧日K → 与 MCP 侧同形状（source 如实标腾讯财经）。"""
+    if side == "a":
+        symbol = str(pair.get("tx") or "")
+        code = symbol
+    else:
+        symbol = str(pair.get("h") or "").split(".")[0]
+        code = "hk" + symbol.zfill(5)
+    payload = GET_JSON(TX_KLINE_URL, {"param": f"{code},day,,,{int(KLINE_NUM)},qfq"})
+    bars = _parse_tx_kline(payload, code)
+    return {"symbol": symbol, "as_of": bars[-1]["day"],
+            "week": _period_metric(bars, "week"),
+            "month": _period_metric(bars, "month"),
+            "quarter": _period_metric(bars, "quarter"),
+            "tsmom": tsmom.compute_tsmom(bars),
+            "source": TX_SOURCE, "adjustment": "qfq"}
+
+
 def _fill_public_sides(entries: list, pairs: list) -> tuple[int, list]:
     """用公开源补齐仍缺的侧（并发同 _workers）；返回 (成功侧数, 错误串列表)。"""
     missing = [(index, side) for index, entry in enumerate(entries)
@@ -561,10 +609,13 @@ def _fill_public_sides(entries: list, pairs: list) -> tuple[int, list]:
 
     def fetch(item):
         index, side = item
-        try:
-            return index, side, _fetch_public_side(pairs[index], side), ""
-        except Exception as exc:            # 单侧失败不影响其余侧
-            return index, side, None, str(exc)
+        errors = []
+        for fetcher in (_fetch_public_side, _fetch_tencent_side):
+            try:
+                return index, side, fetcher(pairs[index], side), ""
+            except Exception as exc:            # 单源失败换下一公开源（东财→腾讯）
+                errors.append(str(exc))
+        return index, side, None, "; ".join(errors)
 
     filled, errors = 0, []
     with ThreadPoolExecutor(max_workers=_workers()) as pool:
@@ -674,7 +725,7 @@ def _fetch_ah_vp(session: str, token: str, force: bool = False, budget: int | No
                 value.setdefault("source", "AlphaPilot")
                 value.setdefault("adjustment", "unknown")
                 entry[side] = value
-    # 公开源兜底（最后一档）：MCP/AlphaPilot 仍缺的侧用东财公开日K补齐。
+    # 公开源兜底（最后一档）：MCP/AlphaPilot 仍缺的侧用东财→腾讯公开日K补齐。
     # MCP 会话整体不可用时 requested 已按 no-session 计价，这里是量价组唯一恢复路径。
     if _public_fallback_enabled() and any(not e[side] for e in entries for side in ("a", "h")):
         _filled, public_errors = _fill_public_sides(entries, pairs)
@@ -705,7 +756,7 @@ def _fetch_ah_vp(session: str, token: str, force: bool = False, budget: int | No
              "alpha_sides": sum(1 for e in entries for side in ("a", "h")
                                                  if (e[side] or {}).get("source") == "AlphaPilot"),
              "public_sides": sum(1 for e in entries for side in ("a", "h")
-                                                 if (e[side] or {}).get("source") == PUBLIC_SOURCE)}
+                                                 if (e[side] or {}).get("source") in PUBLIC_SOURCES)}
     return ah_analysis.analyze_group(group)
 
 
