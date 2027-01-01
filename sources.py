@@ -78,7 +78,7 @@ import indie_radar
 import indicator_lab
 import quant_daily
 import policy_impact
-import repo007_risk
+import risk007_market
 import sina_adapter as _sina_ad
 from urllib.parse import urlencode, urljoin
 from html.parser import HTMLParser
@@ -6269,6 +6269,48 @@ HK_RADAR_ENABLED = os.environ.get("HK_RADAR", "1").strip().lower() not in (
     "0", "false", "off", "no")
 
 
+LAST_RESEARCH_RISK: dict = {}
+
+
+def build_research_risk(brief, now=None, allow_network=True):
+    """构建「⚠️ 研报 AI 风险点提示」：优先直搬 k-macao/007 最新真实推送原文。
+
+    推送信道（``push_brief.py`` / ``POST /api/run``）调用时传
+    ``allow_network=True``；普通 ``build_html`` / 测试不传时只用本地 007 原文
+    模板，避免每次页面渲染都触发跨仓请求。
+    """
+    if not risk007_market.is_enabled():
+        return {"enabled": False, "available": False, "points": [],
+                "verbatim_md": "", "verbatim_source": "disabled",
+                "summary": "", "remote": {"ok": False, "reason": "栏目已关闭"},
+                "feed_agg": {}}
+    try:
+        return risk007_market.build_from_brief(
+            brief, allow_network=allow_network, now=now)
+    except Exception as exc:  # noqa: BLE001 单栏失败不拖垮整份简报
+        return {
+            "enabled": True,
+            "available": False,
+            "points": [],
+            "verbatim_md": risk007_market.render_brief_risk_md([], {}),
+            "verbatim_source": "007原文模板（本地兜底）",
+            "summary": risk007_market.first_paragraph(
+                risk007_market.render_brief_risk_md([], {})),
+            "feed_agg": {},
+            "remote": {"ok": False, "reason": f"风险段构建异常：{type(exc).__name__}: {exc}"},
+        }
+
+
+def research_risk_section_text(html_text):
+    """提取推送 HTML 中 ``aiRiskPoints`` 的可见文字，供日志/测试校验原文。"""
+    m = re.search(
+        r'<section\b[^>]*\bid="aiRiskPoints"[^>]*>(.*?)</section>',
+        str(html_text or ""), re.I | re.S)
+    if not m:
+        return ""
+    return html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()
+
+
 def build_html(
     brief: dict,
     now: datetime | None = None,
@@ -6285,6 +6327,7 @@ def build_html(
     jin10: dict | None = None,
     sina_mcp: dict | None = None,
     retro_theme: dict | str | None = None,
+    research_risk: dict | None = None,
 ) -> str:
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
 
@@ -6562,368 +6605,28 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             return ""
         return f'<div style="margin-top:4px;">{"".join(parts)}</div>'
 
-    _REPO_007_CACHE = globals().setdefault("_REPO_007_CACHE", {"at": 0.0, "data": None})
-
-    def _fetch_007_research_meta() -> list[dict]:
-        """实时读取 k-macao/007 研报模块的最新风险点内容与直达链接。
-
-        主路 raw 直连（007 为公开仓库，免 API 限流）→ 备路 Contents API。
-        背景（2026-12-31）：此前只走未授权 Contents API，Actions 共享出口 IP
-        易触发 60 次/小时限流（403），AI 风险点整节「读取原文不成功」。
-        结果进进程缓存（成功 600s / 全失败 60s），避免容量收敛多轮渲染重复拉取。
-        """
-        import ast
-        import base64
-        import concurrent.futures
-        import time
-        import urllib.request
-        targets = (
-            ("foreign_institution_weekly.py", "国外投行一周研报"),
-            ("hk_brokers.py", "香港 12 家券商动态与研报"),
-            ("equity_research_column.py", "机构级个股投研九章深度"),
-        )
-        headers = {"User-Agent": "002-brief-bot/1.0", "Accept": "application/vnd.github+json"}
-
-        risk_term_rx = _RESEARCH_RISK_RX
-        narrative_rx = _RESEARCH_NARRATIVE_RX
-
-        def _risk_line_ok(cleaned: str) -> bool:
-            """风险点原文行准入：只留完整、独立、带风险语义的句子。
-
-            007 源码里的 ``risk_lines`` 同时有引子（以「：」结尾）、评论尾巴
-            （「在多数情况下……」）和互斥分支文案；直接整段搬进推送会出现
-            “半句话 + 不相关评论”。这里只放行完整风险句。
-            """
-            s = (cleaned or "").strip()
-            low = s.lower()
-            if len(s) < 10 or len(s) > 240 or "\n" in s:
-                return False
-            # 风险点必须是完整句子，不是“标题 + 冒号”或流程/动作规则。
-            if not re.search(r"[。！？.!?][\"'”’）)\]]*$", s):
-                return False
-            if any(k in s for k in ("演示", "示例", "占位")) or "mock" in low or "demo" in low:
-                return False
-            if s.startswith("#") or " = [" in s or '": "' in s:
-                return False
-            if narrative_rx.match(s) or _RESEARCH_INTERNAL_RX.search(s):
-                return False
-            if "→" in s or "->" in s:
-                return False
-            if not risk_term_rx.search(s):
-                return False
-            return True
-
-        def _ast_risk_lines(tree) -> list[str]:
-            """AST 精确提取 risk_lines 段（007 源码真实结构）。
-
-            只收：种子常量、首分支（``if risk_hits``）里的字面句、以及 if 链之后
-            无条件 append 的常量句（含 f-string 的尾部常量句）。互斥的 elif/else
-            分支文案拼在一起只是模板汤，运行时的 risk_hits 数据本身也读不到，
-            两者都不进结果。
-            """
-            found: list[str] = []
-
-            def _const_str(node):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    return node.value
-                return None
-
-            def _joined_tail(node):
-                if isinstance(node, ast.JoinedStr) and node.values:
-                    last = node.values[-1]
-                    if isinstance(last, ast.Constant) and isinstance(last.value, str):
-                        tail = last.value
-                        # f-string 尾部常量与后随字面量在 AST 里合并：「 篇。……」式残片切掉首句
-                        idx = tail.find("。")
-                        if 0 < idx <= 6 and len(tail) > idx + 10:
-                            tail = tail[idx + 1:]
-                        if len(tail.strip()) >= 15:
-                            return tail
-                return None
-
-            def _clean(s: str) -> str:
-                return s.strip().strip("\"' ,;()[]").replace("**", "").strip()
-
-            def _consider(node):
-                s = _const_str(node) or _joined_tail(node)
-                if not s:
-                    return
-                s = _clean(s)
-                if _risk_line_ok(s) and "风险点提示" not in s and s not in found:
-                    found.append(s)
-
-            def _is_lines_call(stmt, attr):
-                return (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
-                        and isinstance(stmt.value.func, ast.Attribute)
-                        and stmt.value.func.attr == attr
-                        and isinstance(stmt.value.func.value, ast.Name)
-                        and stmt.value.func.value.id == "risk_lines")
-
-            def _mentions_risk_hits(test):
-                return any(isinstance(n, ast.Name) and n.id == "risk_hits"
-                           for n in ast.walk(test))
-
-            def _walk(stmts, first_branch_only=False):
-                for stmt in stmts:
-                    if isinstance(stmt, ast.Assign) and any(
-                            isinstance(t, ast.Name) and t.id == "risk_lines"
-                            for t in stmt.targets):
-                        if isinstance(stmt.value, (ast.List, ast.Tuple)):
-                            for elt in stmt.value.elts:
-                                _consider(elt)
-                        continue
-                    if _is_lines_call(stmt, "extend"):
-                        if first_branch_only:
-                            break
-                        continue
-                    if _is_lines_call(stmt, "append"):
-                        if stmt.value.args:
-                            _consider(stmt.value.args[0])
-                        continue
-                    if isinstance(stmt, ast.If):
-                        if _mentions_risk_hits(stmt.test):
-                            _walk(stmt.body, first_branch_only=True)
-                        else:
-                            _walk(stmt.body)
-                            _walk(stmt.orelse)
-                        continue
-
-            def _visit(node):
-                for child in ast.iter_child_nodes(node):
-                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
-                        _walk(child.body)
-                    _visit(child)
-
-            _visit(tree)
-            return found
-
-        def _extract_risk_points(src_text: str) -> list[str]:
-            # 主路 AST 精确提取（与 007 源码结构同口径）；解析失败直接返回空，
-            # 不从损坏源码里猜句子。
-            try:
-                tree = ast.parse(src_text)
-            except Exception:
-                return []
-            ast_lines = _ast_risk_lines(tree)
-            if ast_lines:
-                return ast_lines[:4]
-            # 无 risk_lines 变量时（如 equity 九章），只取列表里的字符串字面量；
-            # 绝不扫整行源码，避免把 neg_words / summary / risk_lines 赋值语句
-            # 这类代码残片当成风险点。
-            risks: list[str] = []
-            seen: set[str] = set()
-            for node in ast.walk(tree):
-                if not (isinstance(node, ast.Assign)
-                        and isinstance(node.value, (ast.List, ast.Tuple))):
-                    continue
-                for elt in node.value.elts:
-                    if not (isinstance(elt, ast.Constant)
-                            and isinstance(elt.value, str)):
-                        continue
-                    cleaned = str(elt.value).strip().strip("\"' ,;()[]")
-                    cleaned = re.sub(r"^(?:[-+•*>]+\s*|\d+[.、]\s*)+", "",
-                                     cleaned.replace("**", "").strip())
-                    if not _risk_line_ok(cleaned) or cleaned in seen:
-                        continue
-                    seen.add(cleaned)
-                    risks.append(cleaned)
-                    if len(risks) >= 4:
-                        return risks
-            return risks
-
-        def _extract_highlight(src_text: str) -> str:
-            try:
-                tree = ast.parse(src_text)
-                doc = (ast.get_docstring(tree) or "").strip()
-            except Exception:
-                doc = ""
-            if not doc:
-                return ""
-            lines = []
-            for ln in doc.splitlines():
-                s = ln.strip().lstrip("·-•").strip()
-                if not s or s.startswith(("用法", "python ", "模板名", "----", "====")):
-                    continue
-                if any(s.startswith(p) for p in ("新增栏目：", "基于 ", "设计")):
-                    lines.append(s)
-                elif len(lines) < 2 and len(s) >= 10:
-                    lines.append(s)
-                if len("；".join(lines)) >= 90:
-                    break
-            return "；".join(lines)[:120]
-
-        def _read_raw(fname: str) -> str:
-            url = f"https://raw.githubusercontent.com/k-macao/007/main/{fname}"
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=6) as resp:
-                return resp.read(1_048_576).decode("utf-8", errors="replace")
-
-        def _read_api(fname: str) -> str:
-            api = f"https://api.github.com/repos/k-macao/007/contents/{fname}"
-            req = urllib.request.Request(api, headers=headers)
-            with urllib.request.urlopen(req, timeout=6) as resp:
-                obj = json.loads(resp.read(2_000_000).decode("utf-8", errors="replace"))
-            raw_b64 = obj.get("content") or ""
-            return base64.b64decode(raw_b64).decode("utf-8", errors="replace") if raw_b64 else ""
-
-        def _one(item: tuple[str, str]) -> dict:
-            fname, label = item
-            blob_url = f"https://github.com/k-macao/007/blob/main/{fname}"
-            last_error = ""
-            for reader in (_read_raw, _read_api):
-                try:
-                    src_text = reader(fname)
-                    if not src_text:
-                        last_error = "empty body"
-                        continue
-                    risks = _extract_risk_points(src_text)
-                    highlight = "；".join(risks) if risks else (_extract_highlight(src_text) or "已连接模块正文")
-                    # 007 的「研报 AI 风险点提示」必须抄完整原文，不能再用
-                    # 风险句白名单裁掉引子、互斥分支和结尾评论。主来源就是这份
-                    # foreign_institution_weekly.py；其余两份仍保留原交叉验证。
-                    risk_template = (
-                        repo007_risk.extract_template(src_text)
-                        if fname == repo007_risk.SOURCE_FILE else None
-                    )
-                    return {"file": fname, "label": label, "date": "main",
-                            "msg": highlight, "risks": risks,
-                            "risk_template": risk_template, "url": blob_url}
-                except Exception as exc:            # 单文件失败不影响其余两文件
-                    last_error = f"{type(exc).__name__}: {exc}"
-            print(f"诊断：k-macao/007 拉取失败 {fname}：{last_error or 'empty body'}", flush=True)
-            return {"file": fname, "label": label, "date": "", "msg": "待实时拉取",
-                    "risks": [], "risk_template": None, "url": blob_url}
-
-        cached_data = _REPO_007_CACHE.get("data")
-        if cached_data and time.time() - _REPO_007_CACHE.get("at", 0.0) < _REPO_007_CACHE.get("ttl", 600):
-            return cached_data
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as ex:
-            out = list(ex.map(_one, targets))
-        # 成功结果缓存 600s；全失败只缓存 60s，短暂故障后可尽快重试（进程内）
-        _REPO_007_CACHE.update({
-            "at": time.time(), "data": out,
-            "ttl": 600 if any(r.get("date") == "main" for r in out) else 60,
-        })
-        return out
-
     def _policy_institution_html(tight: bool = False) -> str:
-        """结合 k-macao/007（foreign_institution_weekly.py / hk_brokers.py / equity_research_column.py）
-        调用 007 仓库研报模块最新状态，并从当日真实抓取的 brief 条目中检索投行 / PE-VC 基金 / 券商
-        相关新闻报道、视频内容、文章直播与研报内容。"""
-        institutions = (
-            ("高盛 Goldman Sachs", ("高盛", "Goldman Sachs", "Goldman"), "宏观/美股策略/AI"),
-            ("摩根士丹利 Morgan Stanley", ("摩根士丹利", "大摩", "Morgan Stanley"), "全球策略/科技/中国股票"),
-            ("摩根大通 JPMorgan", ("摩根大通", "小摩", "JPMorgan", "J.P. Morgan"), "宏观/利率/新兴市场"),
-            ("美银 BofA Securities", ("美银", "BofA", "Bank of America"), "资金流/量化/信用"),
-            ("花旗 Citi Research", ("花旗", "Citi", "Citigroup"), "全球策略/商品/科技"),
-            ("瑞银 UBS", ("瑞银", "UBS"), "财富管理/港股/宏观"),
-            ("德银 Deutsche Bank", ("德银", "Deutsche Bank"), "宏观/信贷/欧洲"),
-            ("汇丰 HSBC", ("汇丰", "HSBC"), "亚太/港股/利率"),
-            ("国内券商", ("中金", "中信", "国泰君安", "海通", "华泰", "招商证券", "国信", "浙商", "广发", "申万", "券商"), "A/H 策略/行业研报"),
-            ("PE/VC 基金", ("PE", "VC", "风投", "私募", "创投", "基金", "红杉", "高瓴", "软银", "黑石", "桥水", "BlackRock", "Sequoia"), "一级/二级资金动向"),
-        )
-        generic_kws = ("研报", "研究报告", "目标价", "评级", "路演", "直播", "视频", "深度文章", "投行")
-        matched: list[dict] = []
-        risk_news: list[dict] = []
-        research_labels: list[str] = []
-        seen_titles: set[str] = set()
-        raw_sources = brief.get("sources") if isinstance(brief, dict) else None
-        if isinstance(raw_sources, dict):
-            iter_groups = raw_sources.items()
-        elif isinstance(raw_sources, list):
-            iter_groups = (
-                (s.get("name", "") if isinstance(s, dict) else "", s.get("items", []) if isinstance(s, dict) else [])
-                for s in raw_sources
-            )
-        elif isinstance(brief, dict):
-            # collect_all() 的真实形状就是 {source_name: [item, ...]}；
-            # 只读 brief["sources"] 会让机构交叉验证与风险信号永远拿不到当日标题。
-            iter_groups = brief.items()
-        else:
-            iter_groups = ()
+        """AI 风险点：整段直搬 k-macao/007 最新真实推送的同一栏目。
 
-        for src_name, items in iter_groups:
-            if not isinstance(items, list):
-                continue
-            for it in items:
-                if not isinstance(it, dict):
-                    continue
-                t = str(it.get("title") or "").strip()
-                if not t or t in seen_titles:
-                    continue
-                hit_inst = ""
-                hit_focus = ""
-                for inst_name, aliases, focus in institutions:
-                    if any(a in t for a in aliases):
-                        hit_inst = inst_name
-                        hit_focus = focus
-                        break
-                if not hit_inst and not any(k in t for k in generic_kws):
-                    continue
-                seen_titles.add(t)
-                if any(w in t for w in ("研报", "研究报告", "报告", "评级", "目标价", "策略")):
-                    kind = "研报"
-                elif any(w in t for w in ("视频", "直播", "路演")):
-                    kind = "视频/直播"
-                else:
-                    kind = "新闻/文章"
-                summary = str(it.get("summary") or "").strip()
-                rating = repo007_risk.rating_of(f"{t} {summary}")
-                score, sentiment = repo007_risk.score_text(f"{t} {summary}")
-                entry = {
-                    "title": t,
-                    "url": str(it.get("url") or "").strip(),
-                    "source": str(it.get("source") or src_name or "").strip(),
-                    "kind": kind,
-                    "inst": hit_inst or "机构/媒体",
-                    "focus": hit_focus,
-                    "rating": rating,
-                }
-                if len(matched) < 8:
-                    matched.append(entry)
-                # 007 的 risk_lines 只遍历外资机构清单，没有机构归属的泛化
-                # “研报/评级”新闻不硬塞进「国外投行」原文命中行。
-                if not hit_inst:
-                    continue
-                research_labels.append(sentiment)
-                # 命中条件照抄 007 foreign_institution_weekly.py：sentiment=利空、
-                # score<0，或标题/评级/摘要命中谨慎词。不再用 002 自己的风险句筛选。
-                if repo007_risk.is_risk_hit(t, rating, summary):
-                    risk_news.append(entry)
+        2026-12-31 根因修复：旧实现抓的是 ``foreign_institution_weekly.py``
+        的规则模板，和 007 全市场简报实际推送的「⚠️ 研报 AI 风险点提示」
+        不是同一条生成链路，所以 002 会长期显示旧模板，而 001 已显示 007
+        当篇原文。现在推送入口把 007 当篇风险段通过 ``research_risk`` 传入；
+        普通 ``build_html`` 调用则用 007 原模板本地兜底，不触网。
 
-        repo_meta = _fetch_007_research_meta()
-        # 「AI 风险点」整节使用 007 foreign_institution_weekly.py 的原文模板：
-        # 引子、无风险分支、空样本分支和结尾评论都原样保留，不做摘要或“去 AI 味”改写。
-        # 命中条目同样使用 007 的「国外投行 · 机构」格式与评级括号。
-        risk_template = next(
-            (r.get("risk_template") for r in repo_meta
-             if r.get("file") == repo007_risk.SOURCE_FILE
-             and r.get("risk_template")),
-            None,
-        ) or repo007_risk.FALLBACK_TEMPLATE
-        n_reports = len(research_labels)
-        pos_n = research_labels.count("利好")
-        neg_n = research_labels.count("利空")
-        neu_n = research_labels.count("中性")
-        risk_hits: list[str] = []
-        for entry in risk_news:
-            rating = str(entry.get("rating") or "")
-            tag = f"（{rating}）" if rating else ""
-            hit_values = {
-                "institution": entry.get("inst") or "机构/媒体",
-                "title": entry.get("title") or "",
-                "tag": tag,
-            }
-            hit_md = repo007_risk.fill_template(
-                risk_template.get("hit") or repo007_risk.FALLBACK_TEMPLATE["hit"],
-                **hit_values)
-            if hit_md not in risk_hits:
-                risk_hits.append(hit_md)
-        blocks = repo007_risk.render_blocks(
-            risk_template, n=n_reports, pos=pos_n, neg=neg_n,
-            neu=neu_n, hits=risk_hits)
-        digest = str(risk_template.get("heading") or
-                     repo007_risk.FALLBACK_TEMPLATE["heading"])
+        渲染只做 Markdown → HTML 的等价排版：不摘要、不改写、不截断、不润色。
+        """
+        global LAST_RESEARCH_RISK
+        risk_result = research_risk if isinstance(research_risk, dict) else None
+        if risk_result is None or not str(risk_result.get("verbatim_md") or "").strip():
+            risk_result = build_research_risk(brief, now=now, allow_network=False)
+        LAST_RESEARCH_RISK = risk_result
+        if risk_result.get("enabled") is False:
+            return ""
+        verbatim_md = str(risk_result.get("verbatim_md") or "").strip()
+        if not verbatim_md:
+            verbatim_md = risk007_market.render_brief_risk_md([], {})
+        digest = risk007_market.section_heading(verbatim_md) or "⚠️ 研报 AI 风险点提示"
         digest = re.sub(r"^#+\s*", "", digest).strip()
 
         def _risk_inline(text: str) -> str:
@@ -6931,8 +6634,9 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", _esc(text))
 
         risk_parts: list[str] = []
-        for block in blocks:
-            if block.get("kind") == "hits":
+        for block in risk007_market.section_blocks(verbatim_md):
+            kind = block.get("kind")
+            if kind == "hits":
                 hit_items = [str(x) for x in (block.get("items") or [])]
                 if hit_items:
                     li_parts = []
@@ -6943,6 +6647,17 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                     risk_parts.append(
                         '<ul style="margin:3px 0 3px 16px;padding:0;">'
                         + "".join(li_parts) + '</ul>')
+            elif kind == "subheading":
+                text = str(block.get("text") or "")
+                if text:
+                    risk_parts.append(
+                        f'<div style="margin-top:4px;font-weight:600;">{_risk_inline(text)}</div>')
+            elif kind == "quote":
+                text = str(block.get("text") or "")
+                if text:
+                    risk_parts.append(
+                        f'<div style="margin-top:3px;padding-left:8px;border-left:2px solid {rule};">'
+                        f'{_risk_inline(text)}</div>')
             else:
                 text = str(block.get("text") or "")
                 if text:
@@ -6950,9 +6665,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                         f'<div style="margin-top:3px;">{_risk_inline(text)}</div>')
         ai_risk_html = "".join(risk_parts)
         if tight:
-            # 容量收敛档沿用原有的首行短引：完整 007 原文只在常规档输出；
-            # 这里也必须直接取 007 原句，不能再塞占位文案。
-            first_block = blocks[0] if blocks else {}
+            # 容量收敛档沿用原有的首行短引：完整 007 原文只在常规档输出。
+            first_block = next(iter(risk007_market.section_blocks(verbatim_md)), {})
             if first_block.get("kind") == "hits" and first_block.get("items"):
                 first_pt = str(first_block["items"][0])
             else:
@@ -6966,8 +6680,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'<b>{_esc(digest)}：</b>{_esc(first_pt)}'
                 f'</section>'
             )
-        # section + id=aiRiskPoints：meta_text 整段保护（007 原文行含「降级/未知」，
-        # 被分句规则过滤会切成残句尾巴），与指标实测同口径。
+        # section + id=aiRiskPoints：meta_text / 推送闸门整段保护，007 原文不
+        # 被分句规则、去 AI 味规则删改。
         return (
             f'<section id="aiRiskPoints" style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
             f'font-size:11px;line-height:1.55;color:{ink};">'

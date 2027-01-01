@@ -42,6 +42,7 @@ GET  /api/fetch?url=... / POST /api/fetch {"url": ...} 抓单页 Markdown 正文
 import json
 import os
 import time
+from datetime import datetime
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -223,6 +224,27 @@ def get_market():
 def _skip_market_check() -> bool:
     """SKIP_MARKET_CHECK=1/true/yes/on 时跳过大盘数据新鲜度检查（测试/应急）。"""
     return os.environ.get("SKIP_MARKET_CHECK", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _build_push_html(brief, **render_kwargs):
+    """手动推送专用：先取 007 当篇 AI 风险点，再把同一份结果交给渲染层。
+
+    ``POST /api/run`` 与定时 ``push_brief.main`` 必须共用这条链路；否则定时任务
+    已经复制 007 最新原文，手动推送却仍走 ``build_html`` 的本地模板兜底，
+    用户会看到“同一栏目反复不更新”。
+    """
+    research_risk = sources.build_research_risk(
+        brief, now=datetime.now(), allow_network=True)
+    remote = research_risk.get("remote") or {}
+    detail = remote.get("source_label") or remote.get("reason") or ""
+    print(
+        f"诊断：007 AI 风险点来源={research_risk.get('verbatim_source') or '—'}"
+        f"{(' · ' + str(detail)) if detail else ''}"
+        f"｜摘要={(research_risk.get('summary') or '')[:120]}",
+        flush=True,
+    )
+    render_kwargs["research_risk"] = research_risk
+    return sources.build_html(brief, **render_kwargs)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -641,8 +663,12 @@ class Handler(SimpleHTTPRequestHandler):
                   f"（{retro_theme['slug']}）", flush=True)
         else:
             print("视觉风格：原现代金融 App 样式（RETRO_THEME=off）", flush=True)
-        content = sources.build_html(brief, review=sources.analyze_ashare(market_payload["market"]),
-                                     sina_mcp=sina_mcp, retro_theme=retro_theme)
+        content = _build_push_html(
+            brief,
+            review=sources.analyze_ashare(market_payload["market"]),
+            sina_mcp=sina_mcp,
+            retro_theme=retro_theme,
+        )
 
         # ── 推送前检查：去 AI 味（与 push_brief.py 同一套闸门，规则取自 Nutlope/hallmark）──
         # 支持前端临时切换模式：POST body {"deai_mode": ..., "humanizer_mode": ...}。
@@ -676,6 +702,14 @@ class Handler(SimpleHTTPRequestHandler):
                 "humanizer": human.get("report", {}).get("after", {}),
             })
         content = human["content"]
+
+        # 验收探针：与定时 push_brief.main 一样，把最终正文里的 007 风险段
+        # 打进 Actions/服务端日志，能直接核对手动推送是否已更新。
+        risk_text = sources.research_risk_section_text(content)
+        if risk_text:
+            print(f"诊断：推送正文 AI 风险点实文：{risk_text[:240]}", flush=True)
+        else:
+            print("警告：推送正文未找到 AI 风险点段落（aiRiskPoints）", flush=True)
 
         payload = {
             "token": token,

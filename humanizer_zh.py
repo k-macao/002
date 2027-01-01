@@ -273,17 +273,26 @@ for _gate, _pat, _repl in SAFE_RULES:
 _RE_TOKEN = re.compile(r"(<[^>]*>)|([^<]+)", re.S)
 _RE_TAG_PARSE = re.compile(r"<\s*(/?)\s*([a-zA-Z][a-zA-Z0-9]*)([^>]*?)(/?)>", re.S)
 _RE_CLASS = re.compile(r"class\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
+_RE_ID = re.compile(r"id\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
 _VOID_TAGS = {"br", "hr", "img", "input", "meta", "link", "source", "wbr", "col", "area", "base"}
 # 容器内是逐字引用（新闻标题 / 证据 / 链接文字 / 代码），整体跳过改写。
 _PROTECTED_TAGS = {"style", "script", "title", "a", "code", "pre", "textarea", "option"}
 _PROTECTED_CLASSES = {"td-t", "ev", "lnk", "td-n", "td-p", "idx-n", "idx-p", "idx-c",
                       "hl", "hl-d", "tag", "tag-d", "tag-w", "sub", "point-no",
                       "meta-tag", "ai-pill", "kicker", "eyebrow", "ftr", "num"}
+# AI 风险点是 007 推送原文整段直搬，必须整节跳过文本改写；否则
+# Humanizer 的「套话删除」会把 007 原句删掉，重新造成“推送不是 007 原文”。
+_PROTECTED_IDS = {"aiRiskPoints"}
 
 
 def _protected(tag_name: str, attrs: str) -> bool:
     if tag_name.lower() in _PROTECTED_TAGS:
         return True
+    id_match = _RE_ID.search(attrs or "")
+    if id_match:
+        node_id = next((g for g in id_match.groups() if g), "") or ""
+        if node_id in _PROTECTED_IDS:
+            return True
     m = _RE_CLASS.search(attrs or "")
     if not m:
         return False

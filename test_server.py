@@ -21,8 +21,10 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 import push_brief
+import server
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
@@ -46,6 +48,8 @@ def start_server(port, extra_env=None):
     # 测试不联网：单源超时压到 1 秒，「AI 独立开发雷达」的 19 个源并行失败即可返回。
     env.setdefault("RADAR_TIMEOUT", "1")
     env.setdefault("RADAR_BUDGET", "3")
+    # 手动推送测试同样不跨仓跑 007；专门的 wiring 单测负责在线取数链路。
+    env.setdefault("OCTOPUS_007_OFFLINE", "1")
     if extra_env:
         env.update(extra_env)
     proc = subprocess.Popen(
@@ -357,6 +361,9 @@ class MockedPushTest(unittest.TestCase):
                 self.assertIn("AI 板块机会", payload["content"])  # 板块机会清单随简报一同推送
                 self.assertIn("AI 政策分析", payload["content"])  # 政策面板块（鹰鸽取向）同样随简报推送
                 self.assertIn("大 V 分析", payload["content"])  # 新增框架推演栏目同样随简报推送
+                self.assertIn('id="aiRiskPoints"', payload["content"])
+                self.assertIn("研报 AI 风险点提示", payload["content"])
+                self.assertNotIn("先把防线划清楚", payload["content"])
                 # 「AI 看盘」紧跟「AI 每日总结」；政策分析在其后，再接深度层，「AI 政策研报」已整栏下线。
                 for card in ("AI 看盘", "AI 政策深度"):
                     self.assertIn(card, payload["content"])
@@ -475,6 +482,35 @@ class MockedPushTest(unittest.TestCase):
             finally:
                 srv.terminate(); srv.wait(timeout=5)
                 mock.terminate(); mock.wait(timeout=5)
+
+
+class PushRiskWiringTest(unittest.TestCase):
+    """手动 /api/run 与定时 push_brief.main 必须共用同一条 007 取数链路。"""
+
+    def test_manual_push_builds_online_007_risk_and_passes_same_result(self):
+        fake = {
+            "enabled": True,
+            "verbatim_md": "## ⚠️ 研报 AI 风险点提示\n\n先泼一盆冷水。007 当篇原文。",
+            "verbatim_source": "007在线原文",
+            "summary": "先泼一盆冷水。007 当篇原文。",
+            "remote": {"ok": True, "source_label": "007最新运行日志(run#1)"},
+            "points": [],
+        }
+        with mock.patch.object(
+                server.sources, "build_research_risk", return_value=fake) as build_risk, \
+             mock.patch.object(
+                server.sources, "build_html", return_value="<p>rendered</p>") as render:
+            html = server._build_push_html(
+                {"金十数据": []}, review={"date": "2026-12-31"}, retro_theme=None)
+        self.assertEqual(html, "<p>rendered</p>")
+        args, kwargs = build_risk.call_args
+        self.assertEqual(args[0], {"金十数据": []})
+        self.assertTrue(kwargs["allow_network"])
+        self.assertIn("now", kwargs)
+        # 关键回归：同一次在线取数结果必须原样进入渲染，不能再让 build_html
+        # 走 allow_network=False 的本地模板兜底。
+        self.assertIs(render.call_args.kwargs["research_risk"], fake)
+        self.assertEqual(render.call_args.kwargs["review"], {"date": "2026-12-31"})
 
 
 class MarketEndpointTest(unittest.TestCase):
