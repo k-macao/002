@@ -800,7 +800,11 @@ class QuantDailyWiringTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
         return {"金十数据": [{"title": "半导体板块大涨，算力需求旺盛", "url": ""}]}
 
     def test_build_html_renders_quant_card(self):
-        out = sources.build_html(self._brief())
+        # 用已知交易日注入复盘，避免元旦等休市日把本测试变成「无日报」空卡。
+        market = dict(sources._ASHARE_SNAPSHOT)
+        market["date"] = "2026-12-30"
+        review = sources.analyze_ashare(market=market)
+        out = sources.build_html(self._brief(), review=review)
         self.assertIn('<span class="tag">AI 量化日报</span>', out)
         self.assertIn("权益仓位中枢", out)
         # 状态类文字（数据完整度 / 未取得 / 数据暂缺）同样不展示
@@ -811,7 +815,10 @@ class QuantDailyWiringTest(_HeatmapOn, _NewsCardOn, unittest.TestCase):
 
     def test_daily_summary_leads_quant_follows(self):
         # 分析师晨报顺序：刊头 → AI 每日总结先给结论 → AI 量化日报模型仓位紧随其后。
-        out = sources.build_html(self._brief())
+        market = dict(sources._ASHARE_SNAPSHOT)
+        market["date"] = "2026-12-30"
+        review = sources.analyze_ashare(market=market)
+        out = sources.build_html(self._brief(), review=review)
         quant_at = out.index('<span class="tag">AI 量化日报</span>')
         brief_at = out.index('<span class="tag">AI 每日总结</span>')
         self.assertLess(out.index("八爪 AI·全景分析"), brief_at)      # 刊头仍在最前

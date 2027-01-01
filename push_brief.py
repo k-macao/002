@@ -31,6 +31,8 @@
     RETRO_THEME=off          关闭随机主题，保留原现代金融 App 样式
     RETRO_THEME=02-windows-95 / 2
                              指定主题（slug 或编号，调试/回归用）
+    HK_WEEKLY=0              关闭「AI 港股周度走势」卡片
+    HK_WEEKLY_RECORD=1       推送时登记预测留痕，供后续 7 交易日真实结算
 
 推送前闸门顺序（与 server.py ``POST /api/run`` 完全一致）：
 ① 大盘数据新鲜度检查 → ② 敏感词快讯过滤 → ③ 去 AI 味·设计层（Hallmark）
@@ -111,7 +113,7 @@ def collect_brief():
 
 def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                   review_line=None, quant=None, indicator=None, radar=None,
-                  ah=None, jin10=None, sina_mcp=None,
+                  ah=None, jin10=None, sina_mcp=None, hk_weekly=None,
                   max_length=None, retro_theme=None, research_risk=None):
     """渲染 HTML 简报。``brief`` 缺省时现场抓取；推送路径先过敏感词过滤再传入。
 
@@ -119,6 +121,7 @@ def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
     ``radar`` / ``ah`` / ``jin10`` / ``sina_mcp`` 由 main 预先算好传入
     （同一进程只算一次），
     ``max_length`` 用于 ``PUSH_TIER=summary`` 摘要版口径。
+    ``hk_weekly`` 为「AI 港股周度走势」报告（大 V 框架 × 数据）；缺省整卡省略。
     ``retro_theme`` 为本次推送选定的 Retro 主题；缺省不覆盖原样式。
     """
     if brief is None:
@@ -128,6 +131,7 @@ def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                               review_line=review_line, quant=quant,
                               indicator=indicator, radar=radar, ah=ah,
                               jin10=jin10, sina_mcp=sina_mcp,
+                              hk_weekly=hk_weekly,
                               max_length=max_length, retro_theme=retro_theme,
                               research_risk=research_risk)
 
@@ -392,6 +396,24 @@ def main():
         us_review = sources.analyze_us()
     except Exception:
         us_review = None
+    # AI 港股周度走势：大 V 六步框架 × 政策 / 跨市场 / 长历史因果日 K。
+    # HK_WEEKLY=0 关闭；HK_WEEKLY_RECORD=1 才写入预测留痕，普通渲染不改文件。
+    hk_weekly_report = None
+    hk_weekly_enabled = os.environ.get("HK_WEEKLY", "1").strip().lower() not in (
+        "0", "false", "off", "no")
+    if hk_weekly_enabled:
+        try:
+            record_weekly = os.environ.get("HK_WEEKLY_RECORD", "").strip().lower() in (
+                "1", "true", "yes", "on")
+            hk_weekly_report = sources.build_hk_weekly_forecast(
+                brief, us_market=us_review, record=record_weekly)
+            if hk_weekly_report.get("available"):
+                print("诊断：" + str(hk_weekly_report.get("headline") or ""), flush=True)
+            else:
+                print("港股周度走势：数据不足，本次只显示说明卡——"
+                      + str(hk_weekly_report.get("reason") or ""), flush=True)
+        except Exception as error:
+            print(f"港股周度走势计算跳过：{error}", flush=True)
     try:
         quant = sources._quant_report(brief, review)
     except Exception:
@@ -484,6 +506,7 @@ def main():
                             indicator=indicator_report, radar=radar_report,
                             ah=ah_report, jin10=jin10_report,
                             sina_mcp=sina_mcp_report,
+                            hk_weekly=hk_weekly_report,
                             max_length=tier_max or PUSH_BUILD_CAP,
                             retro_theme=retro_theme,
                             research_risk=research_risk)

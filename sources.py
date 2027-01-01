@@ -48,13 +48,16 @@
     analyze_ashare()   : 最新 A 股看盘引擎（三大指数/成交额/涨跌家数/估值温度/板块/资金/后市）
     get_hk_market()    : 采集最新港股行情（恒生/恒生科技/国企指数，主备源 + 快照兜底）
     analyze_hk()       : 最新港股看盘引擎（三大指数/成交额/涨跌家数/板块/南向资金/后市）
+    fetch_hk_weekly_klines() : 港股三大指数长历史日 K（周度模型专用，主备 + 成功缓存）
+    build_hk_weekly_forecast() : 大 V 六步框架 × 政策 / 跨市场 / 因果量价，未来 7 个交易日
     get_us_market()    : 采集最新美股行情（道指/标普/纳指，主备源 + 快照兜底）
     analyze_us()       : 最新美股看盘引擎（三大指数/成交额/涨跌家数/板块/资金避险/后市）
     pushplus_quota()   : 推送容量口径（默认 PushPlus 10 万字 / 98,000 字符 + 每源 20 条）
     default_fetch_limit() : 每个数据源默认抓取条数（与推送口径一致）
     check_market_freshness() : 大盘数据新鲜度检查（推送前闸门：不是最新就不推）
     collect_market_for_push(): 推送入口专用，一次抓取返回 (market, freshness)
-    build_html(brief)  : 由采集结果生成适合微信阅读的 HTML 简报（「AI 每日总结 → AI 看盘 → AI 情绪热力图
+    build_html(brief)  : 由采集结果生成适合微信阅读的 HTML 简报（「AI 港股周度走势 → AI 每日总结
+                         → AI 看盘 → AI 情绪热力图
                          → AI 政策分析 → AI 政策深度 → AI 板块机会 → 大 V 分析」，正文最后追加
                          「全网快讯」列表：每源 3 条、跨源去重、不标注来源）
 """
@@ -5112,6 +5115,178 @@ def _fetch_hk_klines() -> dict:
     return _fetch_index_klines(_HK_INDICES, _HK_TX_SYMBOLS)
 
 
+# 港股周度走势需要 60 根以上日 K，不能复用复盘卡的 16 根轻量接口。
+HK_WEEKLY_KLINE_LIMIT = 300
+HK_WEEKLY_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "hk_weekly_history.json")
+
+
+def _weekly_candle_eastmoney(line: str) -> dict | None:
+    """东方财富长历史日 K：date,open,close,high,low,volume,amount,..."""
+    parts = (line or "").split(",")
+    if len(parts) < 7:
+        return None
+    try:
+        return {
+            "date": parts[0],
+            "open": float(parts[1]),
+            "close": float(parts[2]),
+            "high": float(parts[3]),
+            "low": float(parts[4]),
+            "volume": float(parts[5]),
+            "amount": float(parts[6]),
+            "source": "eastmoney",
+        }
+    except (TypeError, ValueError):
+        return None
+
+
+def _weekly_candle_tencent(row) -> dict | None:
+    """腾讯长历史日 K：date,open,close,high,low,volume（无成交额）。"""
+    if not isinstance(row, (list, tuple)) or len(row) < 6:
+        return None
+    try:
+        return {
+            "date": str(row[0]),
+            "open": float(row[1]),
+            "close": float(row[2]),
+            "high": float(row[3]),
+            "low": float(row[4]),
+            "volume": float(row[5]),
+            "amount": None,
+            "source": "tencent",
+        }
+    except (TypeError, ValueError):
+        return None
+
+
+def _fetch_hk_weekly_eastmoney(limit: int) -> dict:
+    result = {}
+    for name, secid in _HK_INDICES:
+        try:
+            payload = _fetch_json(_ASHARE_KLINE_URL, {
+                "ut": _ASHARE_UT, "secid": secid, "klt": 101, "fqt": 0,
+                "end": "20500101", "lmt": int(limit),
+                "fields1": "f1,f2,f3,f4,f5,f6",
+                "fields2": "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61",
+            })
+            rows = []
+            for line in ((payload.get("data") or {}).get("klines")) or []:
+                candle = _weekly_candle_eastmoney(line)
+                if candle:
+                    rows.append(candle)
+            if rows:
+                result[name] = rows
+        except Exception:
+            continue
+    return result
+
+
+def _fetch_hk_weekly_tencent(limit: int) -> dict:
+    result = {}
+    for name, symbol in _HK_TX_SYMBOLS:
+        try:
+            payload = _fetch_json(_ASHARE_TX_KLINE_URL,
+                                  {"param": f"{symbol},day,,,{int(limit)},qfq"})
+            data = ((payload.get("data") or {}).get(symbol)) or {}
+            rows = []
+            for row in data.get("day") or data.get("qfqday") or []:
+                candle = _weekly_candle_tencent(row)
+                if candle:
+                    rows.append(candle)
+            if rows:
+                result[name] = rows
+        except Exception:
+            continue
+    return result
+
+
+def _load_hk_weekly_cache() -> dict:
+    try:
+        with open(HK_WEEKLY_CACHE, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        bars = payload.get("bars") if isinstance(payload, dict) else None
+        return bars if isinstance(bars, dict) else {}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _save_hk_weekly_cache(bars: dict) -> bool:
+    try:
+        payload = {"saved_cst": (datetime.now(timezone.utc) + timedelta(hours=8))
+                   .strftime("%Y-%m-%d %H:%M:%S"), "bars": bars}
+        tmp = f"{HK_WEEKLY_CACHE}.tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+        os.replace(tmp, HK_WEEKLY_CACHE)
+        return True
+    except OSError:
+        return False
+
+
+def fetch_hk_weekly_klines(limit: int = HK_WEEKLY_KLINE_LIMIT) -> dict:
+    """采集港股三大指数长历史日 K，供「AI 港股周度走势」因果模型使用。
+
+    返回 ``{恒生指数 / 恒生科技 / 国企指数: [candle, ...]}``，升序、按日期去重。
+    东方财富优先，腾讯备用；主备都失败时才读取本地上次成功缓存。
+    缓存只作历史样本，报告会保留 ``as_of`` / ``source``，不冒充当日新行情。
+    """
+    limit = max(80, min(500, int(limit or HK_WEEKLY_KLINE_LIMIT)))
+    primary = _fetch_hk_weekly_eastmoney(limit)
+    backup = {}
+    if len(primary) < len(_HK_INDICES):
+        try:
+            backup = _fetch_hk_weekly_tencent(limit)
+        except Exception:
+            backup = {}
+    result = {}
+    for name, _secid in _HK_INDICES:
+        rows = primary.get(name) or backup.get(name) or []
+        by_date = {}
+        for row in rows:
+            if not isinstance(row, dict) or not row.get("date"):
+                continue
+            by_date[str(row["date"])] = row
+        ordered = [by_date[key] for key in sorted(by_date)]
+        if ordered:
+            result[name] = ordered
+    live_names = set(primary) | set(backup)
+    if len(result) < len(_HK_INDICES):
+        for name, rows in _load_hk_weekly_cache().items():
+            if name not in result and isinstance(rows, list) and rows:
+                result[name] = rows
+    # 只有主备接口都正常给出完整指数时才刷新缓存；缓存兜底不覆盖好数据。
+    if len(live_names) >= len(_HK_INDICES) and len(result) >= len(_HK_INDICES):
+        _save_hk_weekly_cache({name: result[name] for name in result
+                               if name in live_names})
+    return result
+
+
+def build_hk_weekly_forecast(brief: dict | None = None, big_v: dict | None = None,
+                             policy: dict | None = None, us_market: dict | None = None,
+                             bars_by_symbol: dict | None = None, as_of=None,
+                             demo: bool = False, record: bool = False,
+                             journal_path: str | None = None) -> dict:
+    """融合大 V 六步框架与真实日 K，输出未来 7 个交易日港股研究概率。"""
+    import hk_weekly_forecast
+    path = journal_path or os.environ.get("HK_WEEKLY_FORECAST_PATH") or os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        hk_weekly_forecast.JOURNAL_FILENAME)
+    if big_v is None:
+        big_v = analyze_big_v(brief or {})
+    if policy is None:
+        policy = analyze_policy(brief or {}, deep=False)
+    if us_market is None:
+        try:
+            us_market = get_us_market()
+        except Exception:
+            us_market = None
+    return hk_weekly_forecast.build_report(
+        brief or {}, bars_by_symbol=bars_by_symbol, big_v=big_v, policy=policy,
+        us_market=us_market, as_of=as_of, demo=demo,
+        journal_path=path, record=record)
+
+
 def _fetch_us_klines() -> dict:
     """抓取美股三大指数日 K。"""
     return _fetch_index_klines(_US_INDICES, _US_TX_SYMBOLS)
@@ -6328,6 +6503,7 @@ def build_html(
     sina_mcp: dict | None = None,
     retro_theme: dict | str | None = None,
     research_risk: dict | None = None,
+    hk_weekly: dict | None = None,
 ) -> str:
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
 
@@ -6347,8 +6523,8 @@ def build_html(
     2026-10-28 起「AI 政策研报」整栏下线（思维导图 / LSTM × Prophet / 结构化研报），
     推送不再组装这三块，也不再为它抓日 K。
     ``max_items_per_source`` / ``max_length`` 参数保留用于兼容既有调用与推送容量配置；
-    正文以分析栏目为主，板块顺序按分析师晨报逻辑（2026-12-31 重排）：结论（AI 每日总结 →
-    AI 量化日报）→ 复盘（AI 看盘 → AI 情绪热力图 → 新浪市场透视）→ 环境框架（AI 政策分析 →
+    正文以分析栏目为主，板块顺序按分析师晨报逻辑（2026-12-31 重排）：开篇（AI 港股周度走势 →
+    AI 每日总结 → AI 量化日报）→ 复盘（AI 看盘 → AI 情绪热力图 → 新浪市场透视）→ 环境框架（AI 政策分析 →
     AI 政策深度 → 大 V 分析）→ 机会选股（AI 板块机会 → 挖掘机技术哪家强？）→ 信息验证
     （金十快讯 → 全网快讯）→ 附录验证（AI 独立开发雷达 → 指标实测 → A+H 溢价看板 →
     时序动量跟踪）→ 量价 30 对（新浪 A+H 量价）压到最后一张卡；
@@ -6368,6 +6544,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     最后整段省略，保证推送始终在 PushPlus 字符上限内。
     抓取条数仍由 :func:`pushplus_quota` 统一控制，保证任何账号类型都能发出去、不被
     PushPlus 拒收。
+    ``hk_weekly`` 为 :func:`build_hk_weekly_forecast` 的周度报告；缺省时整卡省略，
+    推送与本地服务会显式预计算并传入，直接调用 ``build_html`` 不触发额外行情请求。
     ``retro_theme`` 为 ``retro_themes.THEMES`` 中的主题字典（或 slug / 编号）：
     只覆盖装饰层 CSS，不改写任何可见内容；``None`` 保留原现代金融 App 样式。
     推送链路（``push_brief.main`` / ``server.POST /api/run``）每次先随机选定一套，
@@ -7798,6 +7976,144 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div class="ftr">{method_note}</div></div>'
         )
 
+    def _render_hk_weekly(level: int = 2) -> str:
+        """「AI 港股周度走势」：大 V 框架 × 政策 / 跨市场 / 因果量价。
+
+        ``hk_weekly`` 由推送与本地服务预计算；``None`` 时整卡省略，直接调用
+        ``build_html`` 不额外触发行情请求。概率是研究估计，不包装成确定性预测。
+        """
+        if not isinstance(hk_weekly, dict):
+            return ""
+        col = _esc(hk_weekly.get("column") or "AI 港股周度走势")
+        if not hk_weekly.get("available"):
+            reason = _esc(hk_weekly.get("reason") or "行情数据不足")
+            missing = hk_weekly.get("missing") or []
+            detail = f"；{_esc('、'.join(str(x) for x in missing))}" if missing else ""
+            return (
+                f'<div class="card"><div class="hdr"><span class="tag">{col}</span>'
+                f'<span class="sub">大 V 框架 × 数据</span></div>'
+                f'<div class="txt">本次不生成数值预测：{reason}{detail}。</div>'
+                f'<div class="ftr">{_esc(hk_weekly.get("disclaimer") or "")}</div></div>'
+            )
+
+        targets = [t for t in (hk_weekly.get("targets") or []) if isinstance(t, dict)]
+        if not targets:
+            return ""
+        as_of = _esc(hk_weekly.get("as_of") or "")
+        summary = _esc(hk_weekly.get("headline") or "")
+        rows = [
+            '<tr><td colspan="2" class="td-hdr"><span class="tag">未来 7 个交易日</span> '
+            f'<span class="sub">锚定 {as_of} 收盘 · T+1 至 T+7</span></td></tr>'
+        ]
+        for target in targets:
+            direction = target.get("direction") or "neutral"
+            cls = "tag" if direction == "up" else ("tag-d" if direction == "down" else "tag-w")
+            band = target.get("band80") or {}
+            delta = float(target.get("fusion_delta") or 0.0)
+            tech = target.get("technical") or {}
+            bits = [
+                f'<span class="{cls}">{_esc(target.get("label") or "")}</span>',
+                f'<span class="sub">因果 {_esc(str(round(float(target.get("causal_p_up") or 0) * 100)))}% '
+                f'→ 融合 {float(target.get("p_up") or 0) * 100:.0f}%（{delta * 100:+.1f}pp）</span>',
+            ]
+            if level >= 1:
+                bits.append(
+                    f'<div class="ev">· 近 5 / 20 / 60 日 '
+                    f'{float(tech.get("ret5") or 0) * 100:+.1f}% / '
+                    f'{float(tech.get("ret20") or 0) * 100:+.1f}% / '
+                    f'{float(tech.get("ret60") or 0) * 100:+.1f}%'
+                    f'　RSI14 {_esc(str(round(float(tech.get("rsi14") or 0), 1)))}'
+                    f'　20 日支撑 {float(tech.get("support") or 0):.2f} / 压力 {float(tech.get("resistance") or 0):.2f}</div>'
+                )
+            bits.append(
+                f'<div class="ev">· 80% 统计区间 '
+                f'{_esc(str(band.get("low")))} – {_esc(str(band.get("high")))}'
+                f'；样本 {_esc(str((target.get("causal") or {}).get("n_resolved") or 0))} 期</div>'
+            )
+            rows.append(
+                f'<tr><td class="td-n">{_esc(target.get("symbol") or "")}</td>'
+                f'<td class="td-t"><div><b>{_esc(target.get("name") or "")}</b> '
+                f'<span class="sub">收盘 {float(target.get("close") or 0):.2f}</span></div>'
+                f'{"".join(bits)}</td></tr>'
+            )
+
+        if level >= 1:
+            rows.append(
+                '<tr><td colspan="2" class="td-hdr"><span class="tag-w">逐日路径</span> '
+                '<span class="sub">P(当日收盘相对锚定日上涨) · 80% 区间</span></td></tr>'
+            )
+            for step in range(1, int(hk_weekly.get("horizon") or 7) + 1):
+                cells = []
+                day_label = ""
+                for target in targets:
+                    daily = next((row for row in (target.get("daily") or [])
+                                  if row.get("step") == step), None)
+                    if not daily:
+                        continue
+                    day_label = str(daily.get("date") or "")
+                    cells.append(
+                        f'<span class="tag-w">{_esc(target.get("short") or "")}</span> '
+                        f'{float(daily.get("p_up") or 0) * 100:.0f}% '
+                        f'<span class="sub">{_esc(str(daily.get("band_low")))} – '
+                        f'{_esc(str(daily.get("band_high")))}</span>'
+                    )
+                if cells:
+                    rows.append(
+                        f'<tr><td class="td-n">T+{step}</td><td class="td-t">'
+                        f'<div><span class="sub">{_esc(day_label)}</span>　'
+                        f'{"　".join(cells)}</div></td></tr>'
+                    )
+
+        if level >= 1:
+            rows.append(
+                '<tr><td colspan="2" class="td-hdr"><span class="tag-w">融合框架</span> '
+                '<span class="sub">缺席层自动剔除，不补方向</span></td></tr>'
+            )
+            for layer in hk_weekly.get("framework_layers") or []:
+                if not isinstance(layer, dict):
+                    continue
+                rows.append(
+                    f'<tr><td class="td-n">{_esc(str(layer.get("weight") or 0))}</td>'
+                    f'<td class="td-t"><div><b>{_esc(layer.get("label") or "")}</b> '
+                    f'<span class="tag-w">{"参与" if layer.get("present") else "缺席"}</span></div>'
+                    f'<div class="ev">· {_esc(layer.get("role") or "")}</div>'
+                    f'<div class="ev">· {_esc(str(layer.get("detail") or ""))}</div></td></tr>'
+                )
+            falsifiers = [str(x) for x in (hk_weekly.get("falsifiers") or []) if x]
+            if falsifiers:
+                shown = falsifiers if level >= 2 else falsifiers[:2]
+                rows.append(
+                    '<tr><td colspan="2" class="td-hdr"><span class="tag-d">证伪条件</span> '
+                    '<span class="sub">触发后应重估，不把区间外波动解释成噪声</span></td></tr>'
+                )
+                rows.append(
+                    '<tr><td class="td-n">!</td><td class="td-t">' + "".join(
+                        f'<div class="ev">· {_esc(item)}</div>' for item in shown
+                    ) + '</td></tr>'
+                )
+
+        data = hk_weekly.get("data") or {}
+        sources_text = "、".join(str(x) for x in (data.get("sources") or [])) or "未知"
+        bars = "、".join(f"{k} {v} 根" for k, v in (data.get("bars") or {}).items())
+        journal = hk_weekly.get("journal") or {}
+        journal_note = ""
+        if journal:
+            journal_note = (f"　留痕已结算 {journal.get('n', 0)} 条"
+                            + (f"，命中 {journal.get('hits', 0)}/{journal.get('n', 0)}"
+                               if journal.get("hit_rate") is not None else ""))
+        method_note = (
+            f"数据：{sources_text}；{bars}；截至 {_esc(data.get('latest') or hk_weekly.get('as_of') or '')}。"
+            f"{_esc(hk_weekly.get('method') or '')}{journal_note}。"
+            f"{_esc(hk_weekly.get('disclaimer') or '')}"
+        )
+        return (
+            f'<div class="card"><div class="hdr"><span class="tag">{col}</span>'
+            f'<span class="sub">大 V 六步 × 数据 · {as_of}</span></div>'
+            f'<div class="txt">{summary}</div>'
+            f'<table class="tbl">{"".join(rows)}</table>'
+            f'<div class="ftr">{method_note}</div></div>'
+        )
+
     def _news_card(per_source: int) -> str:
         """信息验证层的「全网快讯」列表：按板块分组，每源最多 ``per_source`` 条，只显示标题、隐藏来源。
 
@@ -7874,7 +8190,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'<div class="txt">{headline}</div>{meta_html}{fa_html}{points_html}'
                 f'{outline_html}</div>')
 
-    def _render_full(max_per_src: int | None, deep_level: int = 2) -> str:
+    def _render_full(max_per_src: int | None, deep_level: int = 2,
+                     lean: bool = False) -> str:
         # 分析栏目（分析师晨报顺序）+ 全网快讯；监测平台清单与数量遥测不进入正文。
         # ``max_per_src`` 为本次容量口径允许的每源条数，快讯列表最多 3 条，
         # 容量不够时随收敛档位降到 2 / 1 条，为 0 时整段省略。
@@ -7892,27 +8209,29 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div style="color:{ink};font-size:20px;font-weight:800;">八爪 AI·全景分析（对冲组合002）</div>'
             f'<div style="color:{muted};font-size:11px;margin-top:4px;">对冲组合量化策略 · 全网 AI 调研境内外数据，由多个大模型混合部署。</div>'
             f'</div>{mtx_html}</div></div>'
-            # 板块顺序按分析师晨报逻辑：结论（每日总结→量化仓位）→ 复盘（看盘→热力图→市场透视）
+            # 港股周度走势作为独立栏目置于开篇最前，然后才是每日总结；
+            # 板块顺序：周度前瞻 → 结论（每日总结→量化仓位）→ 复盘（看盘→热力图→市场透视）
             # → 环境框架（政策分析→政策深度→大 V 推演）→ 机会选股（板块机会→挖掘机）
             # → 信息验证（金十→全网快讯）→ 附录验证（独立雷达→指标实验室→A+H 溢价→时序动量）
             # → 量价 30 对（sina_ah）压到最后一张卡，作数据附录收尾。
+            + _render_hk_weekly(deep_level)
             + _brief_card(deep_level)
             + _render_quant(deep_level)
             + kanpan_card
             + heatmap_card
-            + _render_sina_mcp(deep_level)
+            + ("" if lean else _render_sina_mcp(deep_level))
             + _policy_card(tight=deep_level < 2)
             + policy_deep_cards
             + _render_big_v(deep_level)
             + opportunities_card
-            + _render_hk_radar(deep_level)
+            + ("" if lean else _render_hk_radar(deep_level))
             + _render_jin10(deep_level)
             + _news_card(per_source)
-            + _render_indie_radar(deep_level)
-            + _indicator_lab_card(deep_level, indicator)
-            + _render_ah(deep_level)
-            + _render_tsmom(deep_level)
-            + _render_sina_ah(deep_level)
+            + ("" if lean else _render_indie_radar(deep_level))
+            + ("" if lean else _indicator_lab_card(deep_level, indicator))
+            + ("" if lean else _render_ah(deep_level))
+            + ("" if lean else _render_tsmom(deep_level))
+            + ("" if lean else _render_sina_ah(deep_level))
             + f'<div style="margin:8px 0 0;color:{muted};font-size:10px;text-align:center;">数据仅供参考，不构成投资建议</div>'
             + f'<div style="margin:6px 0 0;padding:6px 4px 0;border-top:1px solid {rule};color:{ink};font-size:10px;text-align:center;font-weight:700;">{_esc(author)}</div>'
             + '</div>'
@@ -7934,7 +8253,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         if len(out) <= max_length:
             break
         out = _render_full(*plan)
-
+    if len(out) > max_length and max_length >= 19000:
+        # 普通账号 19,500 字档的最后防线：主分析链路保留，附录 / 选股 / 雷达让位。
+        # 小上限继续沿用各卡自身的 L1/L0 口径，不在此处整卡删除（量价、独立雷达有回归约束）。
+        lean = _render_full(0, 0, lean=True)
+        if len(lean) < len(out):
+            out = lean
     # 说明 / 注解 / 解析 / 提醒类文字整段隐藏（规则见 meta_text.py）。
     # 数字类高亮去底（2026-12-07）：数字/日期 tag、hl 补 num class，关键词保持绿底。
     return _hide_meta_text(_mark_numeric_hl(out))

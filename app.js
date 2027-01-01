@@ -1556,3 +1556,89 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   }
   load();
 })();
+
+
+/* ---- AI 港股周度走势 · 大 V 六步框架 × 政策 / 跨市场 / 因果量价 ----
+   未来 7 个交易日研究概率；不是目标价或收益承诺。静态页保留最近一次快照，
+   server.py 可用时从 /api/hk-weekly 读取真实报告。 */
+(function(){
+  const headlineEl=document.getElementById('hkWeeklyHeadline');
+  const cardsEl=document.getElementById('hkWeeklyCards');
+  const pathEl=document.getElementById('hkWeeklyPath');
+  const layersEl=document.getElementById('hkWeeklyLayers');
+  const footEl=document.getElementById('hkWeeklyFoot');
+  const pillEl=document.getElementById('hkWeeklyPill');
+  if(!headlineEl || !cardsEl || !pathEl) return;
+
+  function esc(s){
+    return String(s==null?'':s)
+      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  }
+  function arr(value){ return Array.isArray(value)?value:[]; }
+  function pct(value){ const n=Number(value); return Number.isFinite(n)?`${Math.round(n*100)}%`:'—'; }
+  function price(value){ const n=Number(value); return Number.isFinite(n)?n.toFixed(2):'—'; }
+
+  function render(data){
+    if(!data) return;
+    if(!data.available){
+      headlineEl.textContent=`本次不生成数值预测：${data.reason||'行情数据不足'}`;
+      if(pillEl) pillEl.textContent='数据不足 · 不补旧行情';
+      return;
+    }
+    const targets=arr(data.targets);
+    headlineEl.textContent=data.headline||'';
+    if(pillEl) pillEl.textContent=`${data.as_of||''} 收盘 · 未来 7 个交易日`;
+    cardsEl.innerHTML=targets.map(t=>{
+      const dir=t.direction==='up'?'up':(t.direction==='down'?'dn':'');
+      const band=t.band80||{};
+      return `<div class="review-index"><b>${esc(t.name)}</b>`
+        + `<em class="${dir}">P(T+7 涨) ${pct(t.p_up)}</em>`
+        + `<small>${price(t.close)} · 80% 区间 ${price(band.low)} – ${price(band.high)}</small></div>`;
+    }).join('');
+
+    const steps=Math.max(1,Number(data.horizon||7));
+    let html='<tr><th>时点</th>'+targets.map(t=>`<th>${esc(t.short||t.name)} P(涨)</th>`).join('')+'</tr>';
+    for(let step=1;step<=steps;step++){
+      const rows=targets.map(t=>arr(t.daily).find(row=>Number(row.step)===step));
+      const date=(rows.find(Boolean)||{}).date||'';
+      html+=`<tr><td>T+${step}<br><small>${esc(date)}</small></td>`
+        + rows.map(row=>row
+          ? `<td>${pct(row.p_up)}<br><small>${price(row.band_low)} – ${price(row.band_high)}</small></td>`
+          : '<td>—</td>').join('')+'</tr>';
+    }
+    pathEl.innerHTML=html;
+
+    if(layersEl){
+      const layers=arr(data.framework_layers).map(layer=>(
+        `<li><span class="point-no">${esc(layer.weight||'·')}</span>`
+        + `<span class="point-label">${esc(layer.label||'')}</span>`
+        + `<span>${layer.present?'参与':'缺席'}：${esc(layer.detail||layer.role||'')}</span></li>`
+      )).join('');
+      const falsifiers=arr(data.falsifiers).slice(0,3).map(x=>(
+        `<li><span class="point-no">！</span><span class="point-label">证伪条件</span><span>${esc(x)}</span></li>`
+      )).join('');
+      layersEl.innerHTML=layers+falsifiers;
+    }
+    if(footEl){
+      const d=data.data||{};
+      footEl.innerHTML=`<span>${esc(data.disclaimer||'')} ${esc(data.method||'')} `
+        + `数据截至 ${esc(d.latest||data.as_of||'—')}。仅供研究，不构成投资建议。`
+        + `实时结果见 <code>/api/hk-weekly</code>。</span>`;
+    }
+  }
+
+  async function loadHkWeekly(){
+    try{
+      const res=await fetch('api/hk-weekly');
+      if(!res.ok) return;
+      const data=await res.json();
+      if(data && !data.error) render(data);
+    }catch(e){ /* 静态托管 / 离线：保留最近一次快照 */ }
+  }
+  loadHkWeekly();
+  if(typeof refreshBtn!=='undefined' && refreshBtn){
+    refreshBtn.addEventListener('click', loadHkWeekly);
+  }
+  window._hkWeeklyReload=loadHkWeekly;
+})();

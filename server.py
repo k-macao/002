@@ -90,9 +90,11 @@ _HUMANIZER_TTL = 30
 # /api/quant 的日报缓存：五维分析本身是纯计算，但会带一次行情抓取（已另有 5 分钟缓存）。
 _QUANT_CACHE: dict = {"at": 0.0, "payload": None, "key": None}
 _QUANT_TTL = 60
-# /api/radar：采集 19 个独立开发信号源较重，5 分钟内复用同一份结果。
 _RADAR_CACHE: dict = {"at": 0.0, "payload": None}
 _RADAR_TTL = 300
+# /api/hk-weekly：大 V / 政策 / 跨市场 / 长历史日 K 融合报告，5 分钟内复用。
+_HK_WEEKLY_CACHE: dict = {"at": 0.0, "payload": None}
+_HK_WEEKLY_TTL = 300
 
 
 def _read_surface(name: str) -> str:
@@ -224,6 +226,38 @@ def get_market():
 def _skip_market_check() -> bool:
     """SKIP_MARKET_CHECK=1/true/yes/on 时跳过大盘数据新鲜度检查（测试/应急）。"""
     return os.environ.get("SKIP_MARKET_CHECK", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def get_hk_weekly(brief=None, force: bool = False, demo: bool = False) -> dict:
+    """「AI 港股周度走势」接口：大 V 六步 + 政策 + 跨市场 + 因果日 K。
+
+    真实行情与融合计算都在这里显式发生；``build_html`` 只负责渲染注入结果。
+    """
+    now = time.time()
+    cache_ok = (_HK_WEEKLY_CACHE["payload"] is not None and not force
+                and not demo and now - _HK_WEEKLY_CACHE["at"] < _HK_WEEKLY_TTL)
+    if cache_ok:
+        return _HK_WEEKLY_CACHE["payload"]
+    if demo:
+        import hk_weekly_forecast
+        report = hk_weekly_forecast.analyze(
+            hk_weekly_forecast.demo_bars_by_symbol(),
+            big_v=hk_weekly_forecast.demo_big_v(),
+            policy={"market_impact": {"markets": [
+                {"name": "港股", "score": 0.6, "bias": "中性偏多"}]}},
+            us_market={"source": "demo", "indices": [
+                {"name": "标普500", "pct": 0.4},
+                {"name": "纳斯达克", "pct": 0.6},
+                {"name": "道琼斯", "pct": 0.2}]},
+            demo=True)
+    else:
+        brief = get_brief() if brief is None else brief
+        big_v = sources.analyze_big_v(brief)
+        policy = sources.analyze_policy(brief, deep=False)
+        report = sources.build_hk_weekly_forecast(
+            brief, big_v=big_v, policy=policy)
+    _HK_WEEKLY_CACHE.update({"at": now, "payload": report})
+    return report
 
 
 def _build_push_html(brief, **render_kwargs):
@@ -371,6 +405,21 @@ class Handler(SimpleHTTPRequestHandler):
                 report = hk_radar.discover_fresh(force=force_live)
             except Exception as error:
                 return self.send_json(HTTPStatus.OK, {"error": str(error)})
+            return self.send_json(HTTPStatus.OK, report)
+        if path in ("/api/hk-weekly", "/api/hk-weekly-forecast"):
+            # 「AI 港股周度走势」：大 V 六步框架 + 政策 / 美股 / 量能 + 因果日 K。
+            # ?demo=1 明确使用合成示例；?force=1 跳过 5 分钟缓存重算真实行情。
+            qs = parse_qs(query)
+            demo = (qs.get("demo") or [""])[0].strip().lower() in ("1", "true", "yes", "on")
+            force = (qs.get("force") or [""])[0].strip().lower() in ("1", "true", "yes", "on")
+            try:
+                report = get_hk_weekly(force=force, demo=demo)
+            except Exception as error:
+                return self.send_json(HTTPStatus.OK, {
+                    "column": "AI 港股周度走势", "available": False,
+                    "reason": f"周度模型计算失败：{error}",
+                    "targets": [], "missing": [],
+                })
             return self.send_json(HTTPStatus.OK, report)
         if path == "/api/ah":
             # 「A+H 溢价看板」：A 侧同花顺（腾讯兜底）× H 侧东财 × 汇率中间价，
@@ -663,11 +712,17 @@ class Handler(SimpleHTTPRequestHandler):
                   f"（{retro_theme['slug']}）", flush=True)
         else:
             print("视觉风格：原现代金融 App 样式（RETRO_THEME=off）", flush=True)
+        try:
+            hk_weekly_report = get_hk_weekly(brief)
+        except Exception as error:
+            print(f"港股周度走势计算跳过：{error}", flush=True)
+            hk_weekly_report = None
         content = _build_push_html(
             brief,
             review=sources.analyze_ashare(market_payload["market"]),
             sina_mcp=sina_mcp,
             retro_theme=retro_theme,
+            hk_weekly=hk_weekly_report,
         )
 
         # ── 推送前检查：去 AI 味（与 push_brief.py 同一套闸门，规则取自 Nutlope/hallmark）──

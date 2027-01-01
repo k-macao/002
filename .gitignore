@@ -2,6 +2,9 @@
 pushplus_record.json
 __pycache__/
 *.pyc
+# 本地抓取 / 真实数据研究草稿（可复现快照，但不是产品源码）
+.scratch/
+
 # 本地预览用：由 sources.build_html() 渲染出的推送 HTML 快照
 brief-preview.html
 
@@ -19,6 +22,11 @@ radar_history.json
 radar_history.json.tmp
 hk_radar_history.json
 hk_radar_history.json.tmp
+# 港股周度预测留痕与长历史行情缓存（跨日状态，由 Actions cache 恢复）。
+hk_weekly_forecast.json
+hk_weekly_forecast.json.tmp
+hk_weekly_history.json
+hk_weekly_history.json.tmp
 
 # 官方政策源头抓取缓存：由 policy_impact.py --refresh --write 或
 # .github/workflows/policy-ledger.yml 生成，需要入库（静态页与接口都读它）。

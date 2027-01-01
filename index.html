@@ -221,6 +221,32 @@
       </article>
     </section>
 
+    <section class="pixel-section" id="hkWeeklySection" data-column="港股周度走势">
+      <div class="pixel-section-head">
+        <div><h2>AI 港股周度走势</h2></div>
+        <span class="ai-pill" id="hkWeeklyPill">大 V 框架 × 数据 · 未来 7 个交易日</span>
+      </div>
+      <article class="insight-card">
+        <p class="quant-summary" id="hkWeeklyHeadline">锚定 2026-12-31 收盘，未来 7 个交易日研究概率：恒指 62%、恒科 37%、国企 65%（指数信号分化）。大 V 风险 66（升级压力偏高），政策港股分 +1.75；数字是研究估计，不是确定性点位预测。</p>
+        <div class="review-strip" id="hkWeeklyCards">
+          <div class="review-index"><b>恒生指数</b><em class="up">P(T+7 涨) 62%</em><small>22773.48 · 80% 区间 22148.30 – 23398.66</small></div>
+          <div class="review-index"><b>恒生科技</b><em class="dn">P(T+7 涨) 37%</em><small>3528.55 · 80% 区间 3353.79 – 3703.31</small></div>
+          <div class="review-index"><b>国企指数</b><em class="up">P(T+7 涨) 65%</em><small>7753.47 · 80% 区间 7546.74 – 7960.21</small></div>
+        </div>
+        <div style="overflow-x:auto;margin-top:10px;">
+          <table class="quant-action-table" id="hkWeeklyPath">
+            <tr><th>时点</th><th>恒生指数 P(涨)</th><th>恒生科技 P(涨)</th><th>国企指数 P(涨)</th></tr>
+            <tr><td colspan="4">静态快照；server.py 可用时从 /api/hk-weekly 读取实时因果路径。</td></tr>
+          </table>
+        </div>
+        <ul class="insight-points" id="hkWeeklyLayers">
+          <li><span class="point-no">框</span><span class="point-label">融合框架</span><span>大 V 六步风险溢价 + 近 30 日政策 + 美股隔夜 + 因果量价；缺席层自动剔除，不补方向。</span></li>
+          <li><span class="point-no">！</span><span class="point-label">核心证伪</span><span>恒指跌破 20 日低点 21872.67 需下修偏多假设；恒生科技与恒指背离，不能用同一方向概括。</span></li>
+        </ul>
+        <div class="insight-foot" data-meta="1"><span id="hkWeeklyFoot">研究概率未经样本外校准，大 V 情景关注度不是统计概率；80% 区间只描述波动。数据：恒指 / 国企 Yahoo Finance，恒生科技 12 月实际收盘，9–11 月 ETF 代理。仅供研究，不构成投资建议。实时结果见 <code>/api/hk-weekly</code>。</span></div>
+      </article>
+    </section>
+
     <section class="pixel-section">
       <div class="pixel-section-head">
         <div><h2>AI 每日总结</h2></div>
