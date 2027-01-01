@@ -14,8 +14,11 @@ import urllib.error
 import urllib.request
 from datetime import date, datetime, timezone
 
+import humanizer_zh
+import risk007_market
 import sources
 from test_indicator_lab import FakeHithinkMixin
+from unittest import mock
 
 
 # 模拟 rebang.vip 聚合页的服务端渲染结构：<a href> 指回源头站 + 内部导航噪音。
@@ -423,108 +426,49 @@ class SectionTest(_NewsCardOn, unittest.TestCase):
             self.assertNotIn(name, card)
 
 
-class _Fake007Resp:
-    """007 拉取测试替身响应：支持 with/read 协议，read(n) 按上限切片。"""
-
-    def __init__(self, body: bytes):
-        self._body = body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-    def read(self, n=-1):
-        return self._body if n is None or n < 0 else self._body[:n]
-
-
 class Repo007RiskPointsTest(unittest.TestCase):
-    """「AI 风险点」整节抄 k-macao/007 原文（2026-12-31 用户要求重做）。
+    """「AI 风险点」必须直搬 007 **全市场简报**真实推送的同一栏目。
 
-    旧实现只从 007 源码里筛完整风险句，把引子、互斥分支和结尾评论都删掉，
-    还会被当日机构新闻替换。现按用户要求：标题、分支引子、命中格式与结尾
-    评论均沿用 007 ``foreign_institution_weekly.py`` 原文；行情/新闻命中只
-    填入 007 的命中行格式，不再做摘要或改写。
-
-    本组只桩 urlopen（按 URL 返回替身原文），其余 URL 一律抛 URLError。
+    2026-12-31 根因：PR #138 抄的是 ``foreign_institution_weekly.py`` 的
+    「国外机构一周研报」规则模板，与 007 ``pushplus_deepseek.py`` 实际推送的
+    风险段不是一条生成链路，所以 002 会反复显示旧模板，而 001 已显示 007
+    当篇原文。现在主路取 007 真实推送原文；兜底也只能用 007 全市场简报
+    ``render_brief_risk_rule`` 的原文句式，两个互斥模板绝不能混用。
     """
 
-    CRAFTED = {
-        # 与 k-macao/007 现行源码同构的替身：risk_lines 的 if/elif/else
-        # 互斥分支 + f-string 统计尾句；equity 演示句与自检行。
-        "foreign_institution_weekly.py": (
-            'def render(topic, pack):\n'
-            '    risk_lines = ["## ⚠️ 研报 AI 风险点提示", ""]\n'
-            '    risk_hits = []\n'
-            '    risk_hits.append(f"- **[国外投行 · 高盛]** 某研报标题")\n'
-            '    if risk_hits:\n'
-            '        risk_lines.append(\n'
-            '            "先把防线划清楚。翻开这周外资大行的研报夹，唱多声里其实夹着几记颇为冷静的刹车声——"\n'
-            '            "凡是机构主动下调评级或改口观望的地方，往往正对着市场最脆弱的预期软肋："\n'
-            '        )\n'
-            '        risk_lines.append("")\n'
-            '        risk_lines.extend(risk_hits[:5])\n'
-            '    elif a.get("n", 0) > 0:\n'
-            '        risk_lines.append(\n'
-            '            "说起来，这周命中的外资研报表面上一团和气，没看到密集的下调评级。"\n'
-            '            "但恰恰是这种一致看好的时候，更得在心里打个问号。"\n'
-            '        )\n'
-            '    else:\n'
-            '        risk_lines.append(\n'
-            '            "坦白讲，这周窗口里还没抓到足够多的外资研报样本。"\n'
-            '            "在信息偏薄的空档期，仓位上不妨多留一分余地。"\n'
-            '        )\n'
-            '    risk_lines.append("")\n'
-            '    risk_lines.append(\n'
-            '        f"从样本冷暖来看，这 {a.get(\'n\', 0)} 篇外资报告里利空占 {a.get(\'neg\', 0)} 篇。"\n'
-            '        "在多数情况下，大行的纸面评级只是参考坐标，真正在牌桌上决定方向的，还得看资金愿不愿意掏真金白银跟进。"\n'
-            '    )\n'
-            '    table_lines = []\n'
-        ),
-        "hk_brokers.py": '"""香港券商动态模块说明（测试替身）。"""\nX = 1\n',
-        "equity_research_column.py": (
-            'X = [\n'
-            '    "九、投资结论、反方论证与仓位",\n'
-            '    " + 财报可信度等级 + 置信度 + 一句话论点 + 综合区间与隐含空间 + 最大风险\\n",\n'
-            '    "- 反方论证 / 事前风险预演：一年后失败的 3 个最可能原因（至少一条直击核心论点）\\n",\n'
-            '    f"> - **最大风险**：把演示估值当作已审计结论；或忽视治理否决项。",\n'
-            '    "1. **数据降级风险**：当前财务为演示假设，真实 ROIC 应计质量未知，可能推翻估值。",\n'
-            '    "2. **竞争与监管**：行业附录所示关键风险尚未用最新披露逐条对账。",\n'
-            '    "3. **预期差不可证伪**：在 Gap 表关键行仍为「未获取到」时，按 skill 纪律不得给出买入动作。",\n'
-            '    "4. 现价跌破脚本综合区间下沿且基本面未恶化 → 启动正式深度覆盖",\n'
-            '    "### 9.2 反方论证 / 事前风险预演（Pre-mortem）",\n'
-            ']\n'
-            'check("含反方论证", "反方论证" in md or "Pre-mortem" in md)\n'
-        ),
-    }
+    # 模拟 007 全市场简报 DeepSeek 产物：自然段 + ### 子标题 + 列表，
+    # 这正是 foreign_institution_weekly.py 的静态规则模板表达不了的内容。
+    REAL_007_SECTION = (
+        "## ⚠️ 研报 AI 风险点提示\n\n"
+        "先泼一盆冷水。过去一周海外投行的研报情绪看着偏暖——37篇里利好5篇、"
+        "利空挂零，均值+0.14——但这种“零利空”的平静本身就透着蹊跷。"
+        "有几处暗礁，客户得提前心里有数。\n\n"
+        "### 暗礁一\n"
+        "- **芯片分歧**：美银警告费半指数恐再跌10%至15%\n"
+        "- **联储路径**：高盛预计明年1月加息、11月重启降息\n\n"
+        "第二处暗礁，是美联储路径的预期差。鹰派纪要若坐实，"
+        "美债收益率上行会同时挤压高估值成长股和新兴市场汇率。"
+    )
+    REAL_007_LOG = (
+        "2026-12-31T16:53:24.1234567Z 📝 生成的内容：\n"
+        "2026-12-31T16:53:24.1234567Z " + "-" * 60 + "\n"
+        "2026-12-31T16:53:24.1234567Z # 章鱼 AI.券商研报 007\n\n"
+        + "\n".join(
+            "2026-12-31T16:53:24.1234567Z " + line
+            for line in REAL_007_SECTION.splitlines()
+        )
+        + "\n\n2026-12-31T16:53:24.1234567Z ## 🏛 国外研报\n"
+        "2026-12-31T16:53:24.1234567Z - 另一栏不能串进来\n"
+        "2026-12-31T16:53:24.1234567Z " + "-" * 60 + "\n"
+    )
 
     def setUp(self):
-        sources.__dict__.pop("_REPO_007_CACHE", None)
-        self._orig_urlopen = urllib.request.urlopen
-        self.seen_urls: list[str] = []
-        self.fail_all = False
-        urllib.request.urlopen = self._fake_urlopen
+        risk007_market._REMOTE_CACHE.update(
+            {"at": 0.0, "ttl": 0, "key": None, "data": None})
 
-    def tearDown(self):
-        urllib.request.urlopen = self._orig_urlopen
-        sources.__dict__.pop("_REPO_007_CACHE", None)
-
-    def _fake_urlopen(self, req, timeout=None, **kwargs):
-        url = req.full_url if hasattr(req, "full_url") else str(req)
-        self.seen_urls.append(url)
-        if not self.fail_all and "k-macao/007" in url:
-            for fname, text in self.CRAFTED.items():
-                if fname in url:
-                    return _Fake007Resp(text.encode("utf-8"))
-        raise urllib.error.URLError("offline stub")
-
-    def _build(self, brief=None):
-        return sources.build_html(brief or {
-            "金十数据": [{"title": "半导体板块大涨，算力需求旺盛", "url": ""}]})
-
-    def _007_calls(self):
-        return [u for u in self.seen_urls if "k-macao/007" in u]
+    @staticmethod
+    def _brief(titles=("半导体板块大涨，算力需求旺盛",)):
+        return {"金十数据": [{"title": t, "url": ""} for t in titles]}
 
     @staticmethod
     def _risk_seg(text: str) -> str:
@@ -532,118 +476,135 @@ class Repo007RiskPointsTest(unittest.TestCase):
         end = text.index('</section>', start) + len('</section>')
         return text[start:end]
 
-    def test_risk_points_copy_full_007_original(self):
-        out = self._build({"金十数据": [
-            {"title": "高盛下调特斯拉评级至中性，电动车竞争加剧", "url": ""}]})
-        seg = self._risk_seg(out)
-        # 标题与原文引子、统计尾句都必须完整保留，不能再被“只留风险句”裁掉。
-        self.assertIn("研报 AI 风险点提示", seg)
-        self.assertIn("先把防线划清楚", seg)
-        self.assertIn("凡是机构主动下调评级或改口观望的地方", seg)
-        self.assertIn("从样本冷暖来看，这 1 篇外资报告里利空占 1 篇。", seg)
-        self.assertIn("在多数情况下，大行的纸面评级只是参考坐标", seg)
-        self.assertNotIn("本轮 007 研报与当日机构新闻均未筛出", seg)
-        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
-        # 命中行照抄 007 的「国外投行 · 机构」格式，标题只填入、不改写。
-        self.assertIn("[国外投行 · 高盛 Goldman Sachs]", seg)
-        self.assertIn("高盛下调特斯拉评级至中性，电动车竞争加剧（下调）", seg)
-        self.assertNotIn("neg_words =", seg)
-        self.assertNotIn("risk_lines =", seg)
-        self.assertNotIn("财报可信度等级 + 置信度", seg)
-        self.assertNotIn("事前风险预演：一年后失败", seg)
-        self.assertNotIn("把演示估值当作已审计结论", seg)
-        self.assertNotIn("含反方论证", seg)
-        # 主路 raw 直连（免 API 限流），三文件各一次。
-        self.assertTrue(any("raw.githubusercontent.com" in u for u in self._007_calls()))
-        self.assertEqual(len(self._007_calls()), 3)
+    def _remote_result(self, section=None, *, ok=True):
+        section = self.REAL_007_SECTION if section is None else section
+        return {
+            "ok": ok,
+            "section_md": section if ok else "",
+            "points": [{"institution": "美银", "title": "费半指数恐再跌10%至15%",
+                        "category": "评级与目标价", "rating": "", "date": "",
+                        "source": "007 在线"}] if ok else [],
+            "url": "https://github.com/k-macao/007/actions/runs/53003352961",
+            "source_label": "007最新运行日志(run#53003352961)",
+            "reason": "" if ok else "stub offline",
+            "count": 1 if ok else 0,
+        }
 
-    def test_no_risk_uses_007_no_hit_branch(self):
-        out = self._build({"金十数据": [
-            {"title": "摩根士丹利维持英伟达增持评级，AI 需求强劲", "url": ""}]})
+    def test_007_actions_log_extracts_only_the_risk_section(self):
+        brief = risk007_market._extract_brief_from_007_log(self.REAL_007_LOG)
+        section = risk007_market.extract_section_md(brief)
+        self.assertEqual(section, self.REAL_007_SECTION)
+        self.assertNotIn("国外研报", section)
+
+    def test_online_007_original_is_rendered_verbatim(self):
+        remote = self._remote_result()
+        with mock.patch.object(risk007_market, "fetch_remote", return_value=remote):
+            result = sources.build_research_risk(
+                self._brief(), now=datetime(2026, 12, 31, 20, 30),
+                allow_network=True)
+        self.assertEqual(result["verbatim_source"], "007在线原文")
+        self.assertEqual(result["verbatim_md"], self.REAL_007_SECTION)
+        self.assertIn("先泼一盆冷水", result["summary"])
+
+        out = sources.build_html(self._brief(), research_risk=result)
         seg = self._risk_seg(out)
-        self.assertIn("说起来，这周命中的外资研报表面上一团和气", seg)
-        self.assertIn("更得在心里打个问号", seg)
+        # 自然段、子标题、列表与加粗都保留；不是只留几条风险句。
+        self.assertIn("研报 AI 风险点提示", seg)
+        self.assertIn("先泼一盆冷水", seg)
+        self.assertIn("37篇里利好5篇", seg)
+        self.assertIn("暗礁一", seg)
+        self.assertIn("<strong>芯片分歧</strong>", seg)
+        self.assertIn("美债收益率上行会同时挤压高估值成长股", seg)
+        # 绝不能退回 PR #138 抄错的 foreign_institution_weekly 另一栏模板。
         self.assertNotIn("先把防线划清楚", seg)
+        self.assertNotIn("从样本冷暖来看", seg)
         self.assertNotIn("本轮 007 研报与当日机构新闻均未筛出", seg)
-        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
 
-    def test_current_risk_headlines_use_007_hit_format(self):
-        """真实 brief 是 {source: [items]}；当日机构风险标题填入 007 命中行。"""
-        out = self._build({"金十数据": [
-            {"title": "高盛下调特斯拉评级至中性，电动车竞争加剧", "url": ""},
-            {"title": "摩根士丹利维持英伟达增持评级，AI 需求强劲", "url": ""},
-            {"title": "瑞银警告中国互联网板块估值承压，建议谨慎", "url": ""},
-        ]})
-        seg = self._risk_seg(out)
-        self.assertIn("高盛下调特斯拉评级至中性，电动车竞争加剧", seg)
-        self.assertIn("瑞银警告中国互联网板块估值承压，建议谨慎", seg)
-        self.assertNotIn("摩根士丹利维持英伟达增持评级", seg)
-        self.assertNotIn("竞争与监管：行业附录所示关键风险", seg)
-        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
+    def test_fallback_uses_007_full_market_rule_not_foreign_weekly(self):
+        with mock.patch.object(
+                risk007_market, "fetch_remote", return_value=self._remote_result(ok=False)):
+            result = sources.build_research_risk(
+                self._brief(("高盛下调特斯拉评级至中性，电动车竞争加剧",)),
+                allow_network=True)
+        seg = self._risk_seg(sources.build_html(
+            self._brief(("高盛下调特斯拉评级至中性，电动车竞争加剧",)),
+            research_risk=result))
+        self.assertTrue(result["verbatim_source"].startswith("007推送原文模板"))
+        self.assertIn("先把丑话说在前面", seg)
+        self.assertIn("[国外投行 · 高盛]", seg)
+        self.assertIn("高盛下调特斯拉评级至中性，电动车竞争加剧（下调）", seg)
+        self.assertNotIn("先把防线划清楚", seg)
+        self.assertNotIn("从样本冷暖来看", seg)
 
-    def test_fetch_ok_but_no_risk_uses_007_empty_branch(self):
-        import time
-        cache = sources.__dict__.setdefault(
-            "_REPO_007_CACHE", {"at": 0.0, "data": None})
-        cache.update({
-            "at": time.time(), "ttl": 600,
-            "data": [{"file": "x", "label": "x", "date": "main",
-                      "msg": "", "risks": [], "url": ""}],
-        })
-        out = self._build()
-        seg = self._risk_seg(out)
-        self.assertIn("坦白讲，这周窗口里还没抓到足够多的外资研报样本", seg)
-        self.assertNotIn("本轮 007 研报与当日机构新闻均未筛出", seg)
-        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
+    def test_no_risk_uses_007_full_market_no_hit_branch(self):
+        with mock.patch.object(
+                risk007_market, "fetch_remote", return_value=self._remote_result(ok=False)):
+            result = sources.build_research_risk(self._brief(), allow_network=True)
+        seg = self._risk_seg(sources.build_html(self._brief(), research_risk=result))
+        self.assertIn("说起来，这轮窗口期里各大机构倒是没集中亮出降级红牌", seg)
+        self.assertNotIn("说起来，这周命中的外资研报表面上一团和气", seg)
+        self.assertNotIn("先把防线划清楚", seg)
 
-    def test_partial_fetch_still_uses_verbatim_fallback(self):
-        import time
-        cache = sources.__dict__.setdefault(
-            "_REPO_007_CACHE", {"at": 0.0, "data": None})
-        cache.update({
-            "at": time.time(), "ttl": 600,
-            "data": [
-                {"file": "ok", "label": "ok", "date": "main",
-                 "msg": "", "risks": [], "url": ""},
-                {"file": "bad", "label": "bad", "date": "",
-                 "msg": "待实时拉取", "risks": [], "url": ""},
-            ],
-        })
-        out = self._build()
-        seg = self._risk_seg(out)
-        self.assertIn("坦白讲，这周窗口里还没抓到足够多的外资研报样本", seg)
-        self.assertIn("在多数情况下，大行的纸面评级只是参考坐标", seg)
-        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
+    def test_empty_sample_uses_007_full_market_empty_branch(self):
+        with mock.patch.object(
+                risk007_market, "fetch_remote", return_value=self._remote_result(ok=False)):
+            result = sources.build_research_risk({}, allow_network=True)
+        seg = self._risk_seg(sources.build_html({}, research_risk=result))
+        self.assertIn("坦白讲，眼下这个时间窗抓到的有效快讯和研报样本偏少", seg)
+        self.assertNotIn("坦白讲，这周窗口里还没抓到足够多的外资研报样本", seg)
+        self.assertNotIn("0/0", seg)
 
-    def test_second_render_uses_process_cache(self):
-        self._build()
-        first = len(self._007_calls())
-        self._build()
-        self.assertEqual(len(self._007_calls()), first)      # 第二轮渲染零新增拉取
+    def test_normal_build_html_does_not_touch_remote(self):
+        with mock.patch.object(risk007_market, "fetch_remote") as fetch:
+            out = sources.build_html(self._brief())
+        fetch.assert_not_called()
+        self.assertIn("研报 AI 风险点提示", self._risk_seg(out))
 
-    def test_all_fetch_failed_uses_verbatim_fallback(self):
-        self.fail_all = True
-        out = self._build()
-        seg = self._risk_seg(out)
-        self.assertIn("研报 AI 风险点提示", seg)
-        self.assertIn("坦白讲，这周窗口里还没抓到足够多的外资研报样本", seg)
-        self.assertIn("在多数情况下，大行的纸面评级只是参考坐标", seg)
-        self.assertNotIn("当前暂未从 k-macao/007 拉取到", seg)
+    def test_remote_survives_local_metadata_failure(self):
+        remote = self._remote_result()
+        with mock.patch.object(risk007_market, "fetch_remote", return_value=remote), \
+             mock.patch.object(risk007_market, "collect_local",
+                               side_effect=RuntimeError("bad local metadata")):
+            result = sources.build_research_risk(self._brief(), allow_network=True)
+        self.assertEqual(result["verbatim_md"], self.REAL_007_SECTION)
+        self.assertIn("本地元数据计算失败", (result.get("remote") or {}).get("reason", ""))
 
-    def test_broken_python_source_does_not_leak_code(self):
-        def _broken(req, timeout=None, **kwargs):
-            url = req.full_url if hasattr(req, "full_url") else str(req)
-            if "foreign_institution_weekly.py" in url:
-                return _Fake007Resp(
-                    b'risk_lines = ["\\u98ce\\u9669\\uff1a\\u6b8b\\u53e5"')
-            return self._fake_urlopen(req, timeout=timeout, **kwargs)
+    def test_naive_now_with_dated_titles_does_not_crash(self):
+        result = risk007_market.build(
+            news_corpus={"items": [{
+                "title": "高盛：下调某车企评级至中性",
+                "ts": "2026-12-30 10:00", "source": "研报"}]},
+            now=datetime(2026, 12, 31, 12, 0), allow_network=False)
+        self.assertEqual(result["local_n"], 1)
+        self.assertIn("先把丑话说在前面", result["verbatim_md"])
 
-        urllib.request.urlopen = _broken
-        out = self._build()
-        seg = self._risk_seg(out)
-        self.assertIn("研报 AI 风险点提示", seg)
-        self.assertNotIn("risk_lines =", seg)
-        self.assertNotIn("风险：残句", seg)
+    def test_remote_result_is_process_cached(self):
+        calls = []
+
+        def _ok(timeout):
+            calls.append(timeout)
+            return self._remote_result()
+
+        with mock.patch.object(risk007_market, "_fetch_remote_brief_url", side_effect=_ok), \
+             mock.patch.object(risk007_market, "_fetch_remote_github_actions") as actions, \
+             mock.patch.object(risk007_market, "run_007_latest_code") as auto_run, \
+             mock.patch.object(risk007_market, "_fetch_remote_api") as legacy:
+            first = risk007_market.fetch_remote()
+            second = risk007_market.fetch_remote()
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["section_md"], second["section_md"])
+        self.assertEqual(len(calls), 1)
+        actions.assert_not_called()
+        auto_run.assert_not_called()
+        legacy.assert_not_called()
+
+    def test_humanizer_does_not_rewrite_007_risk_section(self):
+        remote = self._remote_result()
+        with mock.patch.object(risk007_market, "fetch_remote", return_value=remote):
+            result = sources.build_research_risk(self._brief(), allow_network=True)
+        seg = self._risk_seg(sources.build_html(self._brief(), research_risk=result))
+        polished = humanizer_zh.check_push("", seg)
+        self.assertEqual(polished["content"], seg)
 
 
 class AnalyzeBriefTest(unittest.TestCase):

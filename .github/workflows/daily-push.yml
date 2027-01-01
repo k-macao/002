@@ -70,6 +70,15 @@ jobs:
           SINA_AH_AI: ${{ vars.SINA_AH_AI }}
           SINA_AH_AI_MODEL: ${{ vars.SINA_AH_AI_MODEL }}
           SINA_AH_WORKERS: ${{ vars.SINA_AH_WORKERS }}
+          # 007「⚠️ 研报 AI 风险点提示」原文取数（与 001 同口径）：
+          # 默认匿名读取公开 007 Actions 日志；配置跨仓只读 Token 可提高额度。
+          # 读不到时自动拉取 007 最新源码同源生成，最后才用 007 全市场简报原文模板。
+          OCTOPUS_007_BRIEF_URL: ${{ vars.OCTOPUS_007_BRIEF_URL }}
+          OCTOPUS_007_GH_TOKEN: ${{ secrets.OCTOPUS_007_GH_TOKEN }}
+          OCTOPUS_007_BASE_URL: ${{ vars.OCTOPUS_007_BASE_URL }}
+          OCTOPUS_007_AUTO_RUN: ${{ vars.OCTOPUS_007_AUTO_RUN || '1' }}
+          OCTOPUS_007_TIMEOUT: ${{ vars.OCTOPUS_007_TIMEOUT }}
+          OCTOPUS_007_RUN_TIMEOUT: ${{ vars.OCTOPUS_007_RUN_TIMEOUT }}
           # AlphaPilot 官方 MCP：可选 OAuth 授权，新浪缺侧时兜底；不是 API Key。
           ALPHAPILOT_ACCESS_TOKEN: ${{ secrets.ALPHAPILOT_ACCESS_TOKEN }}
           ALPHAPILOT_REFRESH_TOKEN: ${{ secrets.ALPHAPILOT_REFRESH_TOKEN }}

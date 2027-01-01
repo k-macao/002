@@ -68,6 +68,7 @@ class MarketGateTest(unittest.TestCase):
         os.environ["PUSHPLUS_TOKEN"] = "fake-token-gate"
         os.environ["JIN10"] = "0"               # 闸门用例不带金十取数（离线确定性）
         os.environ["SINA"] = "0"                # 闸门用例不带新浪取数（离线确定性）
+        os.environ["OCTOPUS_007_OFFLINE"] = "1"  # 007 原文取数走本地模板，不跨仓跑子进程
         os.environ.pop("SKIP_MARKET_CHECK", None)
         os.environ.pop("MARKET_FRESHNESS_FORCE", None)
         os.environ.pop("SKIP_SENSITIVE_CHECK", None)
@@ -89,6 +90,7 @@ class MarketGateTest(unittest.TestCase):
         for key in ("PUSHPLUS_TOKEN", "PUSHPLUS_API_URL", "PUSHPLUS_TOPIC",
                     "JIN10",
                     "SINA",
+                    "OCTOPUS_007_OFFLINE",
                     "SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",
                     "SKIP_SENSITIVE_CHECK", "SENSITIVE_FORCE", "SENSITIVE_LEXICON"):
             os.environ.pop(key, None)
@@ -128,6 +130,10 @@ class MarketGateTest(unittest.TestCase):
         self.assertEqual(payload["title"], push_brief.PUSH_TITLE)
         self.assertIn("AI 看盘", payload["content"])  # 看盘板块随简报一同推送
         self.assertIn("AI 板块机会", payload["content"])  # 板块机会清单随简报一同推送
+        # 推送必须带 007 全市场简报风险段原文，而不是 PR #138 抄错的另一栏模板。
+        self.assertIn('id="aiRiskPoints"', payload["content"])
+        self.assertIn("研报 AI 风险点提示", payload["content"])
+        self.assertNotIn("先把防线划清楚", payload["content"])
 
     def test_skip_market_check_bypasses_gate(self):
         # SKIP_MARKET_CHECK=1（测试/应急）→ 即便非最新也照常推送。
@@ -225,6 +231,7 @@ class PaginationTest(unittest.TestCase):
         os.environ["AH_PAIRS"] = "0"          # 分页用例不带 A+H 取数（离线确定性）
         os.environ["JIN10"] = "0"              # 分页用例不带金十取数（离线确定性）
         os.environ["SINA"] = "0"               # 分页用例不带新浪取数（离线确定性）
+        os.environ["OCTOPUS_007_OFFLINE"] = "1"  # 分页用例不跨仓拉取 007
         for key in ("SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",
                     "SKIP_SENSITIVE_CHECK", "SENSITIVE_FORCE", "SENSITIVE_LEXICON"):
             os.environ.pop(key, None)
@@ -244,6 +251,7 @@ class PaginationTest(unittest.TestCase):
         for key in ("PUSHPLUS_TOKEN", "PUSHPLUS_MAX_CHARS", "PUSH_TIER", "AH_PAIRS",
                     "JIN10",
                     "SINA",
+                    "OCTOPUS_007_OFFLINE",
                     "SKIP_MARKET_CHECK", "MARKET_FRESHNESS_FORCE",
                     "SKIP_SENSITIVE_CHECK", "SENSITIVE_FORCE", "SENSITIVE_LEXICON"):
             os.environ.pop(key, None)

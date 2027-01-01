@@ -112,7 +112,7 @@ def collect_brief():
 def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                   review_line=None, quant=None, indicator=None, radar=None,
                   ah=None, jin10=None, sina_mcp=None,
-                  max_length=None, retro_theme=None):
+                  max_length=None, retro_theme=None, research_risk=None):
     """渲染 HTML 简报。``brief`` 缺省时现场抓取；推送路径先过敏感词过滤再传入。
 
     ``review_line`` 为记分系统生成的「昨日复盘」行；``quant`` / ``indicator`` /
@@ -128,7 +128,8 @@ def build_content(now, review=None, brief=None, hk_review=None, us_review=None,
                               review_line=review_line, quant=quant,
                               indicator=indicator, radar=radar, ah=ah,
                               jin10=jin10, sina_mcp=sina_mcp,
-                              max_length=max_length, retro_theme=retro_theme)
+                              max_length=max_length, retro_theme=retro_theme,
+                              research_risk=research_risk)
 
 
 # 全量渲染的构建上限：分页在发送侧做，这里只防病态内容把构建拖垮。
@@ -344,6 +345,19 @@ def main():
         if filtered["dropped_count"]:
             print(f"敏感词检测：{filtered['reason']}", flush=True)
 
+    # ── AI 风险点：优先直搬 007 最新真实推送的同一栏目 ──
+    # 定时推送与 POST /api/run 共用这条取数逻辑；普通 build_html 调用不触网。
+    research_risk = sources.build_research_risk(
+        brief, now=datetime.now(), allow_network=True)
+    rr_remote = research_risk.get("remote") or {}
+    rr_detail = rr_remote.get("source_label") or rr_remote.get("reason") or ""
+    print(
+        f"诊断：007 AI 风险点来源={research_risk.get('verbatim_source') or '—'}"
+        f"{(' · ' + str(rr_detail)) if rr_detail else ''}"
+        f"｜摘要={(research_risk.get('summary') or '')[:120]}",
+        flush=True,
+    )
+
     # ── 判断信号记分系统：先用今日大盘涨跌结算到期判断，生成「昨日复盘」行 ──
     market_date = str(freshness.get("market_date") or datetime.now().strftime("%Y-%m-%d"))
     review_line = ""
@@ -471,7 +485,8 @@ def main():
                             ah=ah_report, jin10=jin10_report,
                             sina_mcp=sina_mcp_report,
                             max_length=tier_max or PUSH_BUILD_CAP,
-                            retro_theme=retro_theme)
+                            retro_theme=retro_theme,
+                            research_risk=research_risk)
 
     # ── 登记今日判断 + 落盘开篇历史 / 雷达轨迹（页面与明日推送只读）──
     try:
@@ -526,6 +541,14 @@ def main():
         print("跳过推送：内容未通过敏感词检测，本次不推。", flush=True)
         print(f"诊断：{json.dumps(gate, ensure_ascii=False)}", flush=True)
         return 4
+
+    # 验收探针：把最终推送正文里的 AI 风险点实际可见文字打进日志，
+    # 便于直接核对定时/手动推送，而不是只看源码或单测。
+    risk_text = sources.research_risk_section_text(content)
+    if risk_text:
+        print(f"诊断：推送正文 AI 风险点实文：{risk_text[:240]}", flush=True)
+    else:
+        print("警告：推送正文未找到 AI 风险点段落（aiRiskPoints）", flush=True)
 
     pages = paginate_content(content, max_chars)
     total_pages = len(pages)
