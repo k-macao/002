@@ -25,8 +25,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      # 判断信号记分系统 / 开篇历史 / 雷达轨迹 / 港股动态选股历史：跨运行累计（见 docs/signal_scorecard.md、docs/hk_radar.md）。
-      # 四个账本是 gitignored 的运行时状态，checkout 每次都是空的——用 cache 前缀键
+      # 判断信号记分系统 / 开篇历史 / 雷达轨迹 / 港股动态选股 / 港股周度预测账本：跨运行累计。
+      # 六个账本是 gitignored 的运行时状态，checkout 每次都是空的——用 cache 前缀键
       # 恢复上一次运行的账本，运行结束由 actions/cache 自动存回新状态。
       - name: 恢复记分账本（跨日累计）
         uses: actions/cache@v4
@@ -36,6 +36,8 @@ jobs:
             brief_history.json
             radar_history.json
             hk_radar_history.json
+            hk_weekly_forecast.json
+            hk_weekly_history.json
           key: column-state-${{ github.run_id }}
           restore-keys: |
             column-state-
@@ -50,6 +52,9 @@ jobs:
           # polish=体检+改写（默认，非阻塞）；audit=只体检；off=跳过。
           # 需要「残留 Floor 就不推」时再显式设为 1。
           DEAI_MODE: polish
+          # 港股周度预测：默认启用；留痕供跨日结算，HK_WEEKLY=0 可关。
+          HK_WEEKLY: "1"
+          HK_WEEKLY_RECORD: "1"
           # DEAI_STRICT: "1"
           # SKIP_DEAI_CHECK: "1"
           # 推送前「文本内容去 AI 味」闸门（Humanizer-zh 静态规则，见 docs/humanizer_zh.md）：
