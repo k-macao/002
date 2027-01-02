@@ -25,6 +25,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+import ah_beginner
+
 SOURCE = "AlphaPilot"
 DATA_URL = "https://www.alphapilot.tech/zh-CN/data"
 AUTH_URL = "https://www.alphapilot.tech/zh-CN/agent-setup"
@@ -404,6 +406,8 @@ def _metric(bars, gran):
     if len(cur_vol) == len(cur) and len(prev_vol) == len(prev) and sum(prev_vol) > 0:
         vol = (sum(cur_vol) / len(cur_vol) / (sum(prev_vol) / len(prev_vol)) - 1) * 100
     return {"pct": round(pct, 2), "vol_pct": round(vol, 2) if vol is not None else None,
+            "turnover_pct": ah_beginner.turnover_pct(cur, prev),
+            "volume_ratio": ah_beginner.volume_ratio(bars) if gran == "week" else None,
             "period": cur_key, "prev_period": prev_key, "bars": len(cur), "prev_bars": len(prev)}
 
 
@@ -509,7 +513,7 @@ from datetime import datetime, timedelta, date
 from apilot.constant import Interval
 from apilot.datafeed import bars, store
 markets = __MARKETS__
-    end = datetime.combine(date.today() + timedelta(days=1), datetime.min.time())
+end = datetime.combine(date.today() + timedelta(days=1), datetime.min.time())
 start = end - timedelta(days=210)
 index = store.load_index(store.R2Store())
 result = {}
@@ -529,7 +533,15 @@ def metric(rows, gran):
     cv = [r['volume'] for r in cur if r['volume'] is not None]
     pv = [r['volume'] for r in prev if r['volume'] is not None]
     vol = (sum(cv)/len(cv)/(sum(pv)/len(pv))-1)*100 if len(cv)==len(cur) and len(pv)==len(prev) and sum(pv)>0 else None
-    return {'pct':round(pct,2),'vol_pct':round(vol,2) if vol is not None else None,'period':ck,'prev_period':pk,'bars':len(cur),'prev_bars':len(prev)}
+    ca = [r['close']*r['volume'] for r in cur if r['volume'] is not None]
+    pa = [r['close']*r['volume'] for r in prev if r['volume'] is not None]
+    to = (sum(ca)/len(ca)/(sum(pa)/len(pa))-1)*100 if len(ca)==len(cur) and len(pa)==len(prev) and sum(pa)>0 else None
+    vr = None
+    if len(rows) >= 6:
+        vv = [r['volume'] for r in rows[-6:]]
+        if all(v is not None for v in vv) and sum(vv[:-1]) > 0:
+            vr = round(vv[-1]/(sum(vv[:-1])/5), 2)
+    return {'pct':round(pct,2),'vol_pct':round(vol,2) if vol is not None else None,'turnover_pct':round(to,2) if to is not None else None,'volume_ratio':vr if gran=='week' else None,'period':ck,'prev_period':pk,'bars':len(cur),'prev_bars':len(prev)}
 for market, symbols in markets.items():
     series = index.get('kline/1d/' + market)
     if series is None: continue

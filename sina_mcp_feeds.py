@@ -54,6 +54,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 import ah_analysis
+import ah_beginner
 import alphapilot_feeds
 import sina_adapter as _adapter
 import tsmom
@@ -479,6 +480,8 @@ def _period_metric(bars: list[dict], gran: str) -> dict | None:
         vol_pct = (cur_avg / prev_avg - 1.0) * 100.0
     return {"pct": round(pct, 2),
             "vol_pct": round(vol_pct, 2) if vol_pct is not None else None,
+            "turnover_pct": ah_beginner.turnover_pct(cur, prev),
+            "volume_ratio": ah_beginner.volume_ratio(bars) if gran == "week" else None,
             "period": cur_key, "prev_period": prev_key,
             "bars": len(cur), "prev_bars": len(prev)}
 

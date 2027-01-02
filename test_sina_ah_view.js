@@ -118,3 +118,31 @@ test('empty pairs and periods are compact without inventing quotes',()=>{
   assert.equal((empty.match(/暂无行情/g)||[]).length,1);
   assert.doesNotMatch(empty,/data-ai=/);
 });
+
+test('beginner translation uses plain language and keeps missing distinct',()=>{
+  assert.equal(view.beginner({pct:2,vol_pct:3}).label,'放量上涨');
+  assert.equal(view.beginner({pct:2,vol_pct:-3}).label,'缩量上涨');
+  assert.equal(view.beginner({pct:-2,vol_pct:3}).label,'放量下跌');
+  assert.equal(view.beginner({pct:-2,vol_pct:-3}).label,'缩量下跌');
+  assert.equal(view.beginner({pct:2}).label,'量能待确认');
+  assert.equal(view.beginner({}).label,'周数据不足');
+  assert.match(view.beginner({pct:2,vol_pct:3}).plain,/量能配合/);
+  assert.doesNotMatch(view.beginner({pct:2,vol_pct:3}).plain,/必涨|建议买入/);
+});
+
+test('beginner pair text, example and table labels are visible',()=>{
+  const rows=[pair('工商银行',1.2,-0.8)];
+  rows[0].a.week.volume_ratio=1.6;
+  rows[0].a.week.turnover_pct=60;
+  rows[0].h.week.volume_ratio=.9;
+  assert.match(view.beginnerPairText(rows[0]),/A 缩量上涨（量比 1\.60）/);
+  assert.match(view.beginnerPairText(rows[0]),/H 放量下跌（量比 0\.90）/);
+  assert.match(view.beginnerExample(rows),/例如 工商银行·A/);
+  assert.match(view.beginnerExample(rows),/缩量上涨/);
+  assert.match(view.beginnerGuide(rows),/不等于资金净流入/);
+  const html=view.renderTable(rows);
+  assert.match(html,/sina-ah-plain-label/);
+  assert.match(html,/缩量上涨/);
+  assert.match(html,/data-sina-ah-beginner="true"/);
+  assert.match(html,/A 缩量上涨（量比 1\.60）/);
+});

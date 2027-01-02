@@ -13,6 +13,8 @@ import re
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+import ah_beginner
+
 MODEL = "deepseek-chat"
 API_PATH = "/v1/chat/completions"
 TIMEOUT = 25.0
@@ -97,7 +99,7 @@ def _week(pair, side):
     return data.get("week") if isinstance(data, dict) else None
 
 
-def rule_pair(pair: dict) -> dict:
+def _rule_pair_base(pair: dict) -> dict:
     """一对 A/H 的规则分析；不对缺数据补零，也不跨市场相加成交量。"""
     a, h = _week(pair, "a"), _week(pair, "h")
     a_price = _number(a.get("pct")) if isinstance(a, dict) else None
@@ -160,6 +162,18 @@ def rule_pair(pair: dict) -> dict:
                   + (1.0 if agreement and da in (-1, 1) else 0), 2)
     return {"signal": signal, "direction": direction, "summary": summary, "risk": risk,
             "sides": sides, "score": score, "agreement": agreement, "source": "rules"}
+
+
+def rule_pair(pair: dict) -> dict:
+    """规则分析 + 入门白话；白话只解释周指标，不改变原有排序与信号。"""
+    result = _rule_pair_base(pair)
+    pair = pair if isinstance(pair, dict) else {}
+    result["beginner"] = {
+        "a": ah_beginner.side_view(pair.get("a") if isinstance(pair.get("a"), dict) else {}),
+        "h": ah_beginner.side_view(pair.get("h") if isinstance(pair.get("h"), dict) else {}),
+        "summary": ah_beginner.pair_line(pair),
+    }
+    return result
 
 
 def _safe_text(value) -> str:
@@ -278,6 +292,7 @@ def analyze_group(group: dict, llm: bool = True) -> dict:
                             "count": len(generated)},
                     "summary": summary, "top": top, "ranked": len(ranked),
                     "same_up": both_up, "same_down": both_down, "mixed": mixed,
+                    "beginner": ah_beginner.summarize(pairs),
                     "tsmom_summary": tsmom_summary,
                     "method": "周涨跌幅绝对值与日均量变绝对值排序；不构成投资建议"}
     return group

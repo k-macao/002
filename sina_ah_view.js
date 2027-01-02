@@ -53,6 +53,53 @@
     if(p<0) return v>0?'放量下跌':v<0?'缩量下跌':'下跌，量能持平';
     return v>0?'价格持平，放量':v<0?'价格持平，缩量':'价量持平';
   }
+  function beginner(metricValue){
+    const m=metricValue&&typeof metricValue==='object'?metricValue:{};
+    const p=number(m.pct),v=number(m.vol_pct),ratio=number(m.volume_ratio),turnover=number(m.turnover_pct);
+    const ratioNote=ratio===null?'量比暂缺（需要连续 6 个有成交量的交易日）':`量比 ${ratio.toFixed(2)}：最新一日比前 5 日${ratio>1?'更活跃':ratio<1?'更清淡':'大体相当'}`;
+    const tier=turnover===null?'':turnover>=200?'成交额增至三倍以上':turnover>=100?'成交额翻倍以上':turnover>=50?'成交额增加五成以上':'';
+    const out={ratioNote,growthTier:tier};
+    if(p===null) return {...out,label:'周数据不足',tone:'missing',plain:'本周价格数据不足，先不判断量价关系。'};
+    if(v===null) return {...out,label:'量能待确认',tone:'missing',plain:'有价格、没有成交量，不能判断量能是否配合。'};
+    let label,tone,plain;
+    if(p>0&&v>0){label='放量上涨';tone='up';plain='价格上涨，成交也更活跃，量能配合；但不等于下一周还会继续涨。';}
+    else if(p>0&&v<0){label='缩量上涨';tone='up';plain='价格上涨，但成交转淡、参与度下降；持续性要再看后面的量能。';}
+    else if(p>0){label='上涨、量能持平';tone='up';plain='价格上涨，成交活跃度与上一周期大体相当。';}
+    else if(p<0&&v>0){label='放量下跌';tone='down';plain='价格下跌且成交放大，分歧和抛压增加，先注意波动风险。';}
+    else if(p<0&&v<0){label='缩量下跌';tone='down';plain='价格下跌但成交转淡，不能直接理解为抛压结束或即将反弹。';}
+    else if(p<0){label='下跌、量能持平';tone='down';plain='价格下跌，成交活跃度与上一周期大体相当。';}
+    else if(v>0){label='横盘放量';tone='flat';plain='价格基本持平、成交放大，多空分歧加大，方向尚未明确。';}
+    else if(v<0){label='横盘缩量';tone='flat';plain='价格基本持平、成交转淡，观望气氛较重，方向尚未明确。';}
+    else{label='价量持平';tone='flat';plain='价格和成交活跃度都与上一周期大体相当。';}
+    if(tier) plain+=tier+'，活跃度变化较大。';
+    return {...out,label,tone,plain};
+  }
+  function beginnerPairText(pair,sides=SIDES){
+    const parts=[];
+    for(const [side,label] of sides){
+      const data=sideData(pair,side),view=beginner(metric(data,'week')),ratio=number(metric(data,'week').volume_ratio);
+      let text=`${label} ${view.label}`;
+      if(ratio!==null&&!['周数据不足','量能待确认'].includes(view.label)) text+=`（量比 ${ratio.toFixed(2)}）`;
+      parts.push(text);
+    }
+    return parts.join('；')+'。';
+  }
+  function beginnerExample(pairs,sides=SIDES){
+    for(const pair of Array.isArray(pairs)?pairs:[]){
+      if(!pair||!pair.name) continue;
+      for(const [side,label] of sides){
+        const week=metric(sideData(pair,side),'week'),price=number(week.pct),volume=number(week.vol_pct);
+        if(price===null||volume===null) continue;
+        const view=beginner(week);
+        return `例如 ${pair.name}·${label}：周 ${pct(price)}、量 ${pct(volume)}，读作「${view.label}」——${view.plain}`;
+      }
+    }
+    return '';
+  }
+  function beginnerGuide(pairs,sides=SIDES){
+    const base='入门先看：A 是内地上市、H 是香港上市，同一家公司两地报价可能不同。再看两行：① 周涨跌 = 本周最后收盘价 ÷ 上周最后收盘价 − 1；② 量变 = 本周日均成交量 ÷ 上周日均成交量 − 1。放量上涨 = 价涨、成交更活跃；缩量上涨 = 价涨、成交转淡；放量下跌 = 价跌、成交放大；缩量下跌 = 价跌、成交转淡。量比 = 最新一日成交量 ÷ 前 5 个交易日平均成交量，大于 1 更活跃、小于 1 更清淡。成交量只代表活跃度，不等于资金净流入，也不单独构成买卖依据。';
+    return base+beginnerExample(pairs,sides);
+  }
   function cleanMissing(summary){ return String(summary||'').replace(/^仅[AH]侧有数据[；;：: ]*/,'').replace(/[；;，,]?[AH]侧缺数(?:，无法验证共振)?[。.]?/g,'').replace(/[；;，,]?无法验证共振[。.]?/g,'').replace(/^[；;，,。. ]+|[；;，,。. ]+$/g,''); }
   function pairAi(pair,staticMode){
     if(staticMode) return {summary:'',risk:''};
@@ -108,7 +155,8 @@
     const title=[price===null?'':label+'涨跌 '+pct(price,decimals),volume===null?'':label+'日均量变 '+pct(volume,decimals)].filter(Boolean).join('；');
     const volumeHtml=volume===null?'':`<small class="sina-ah-volume sina-ah-${tone(volume)}">量 ${esc(pct(volume,decimals))}</small>`;
     const priceHtml=price===null?'':`<b class="sina-ah-value sina-ah-${tone(price)}">${esc(pct(price,decimals))}</b>`;
-    return `<td class="sina-ah-metric" data-period="${esc(key)}" title="${esc(title)}"><span class="sina-ah-period-label">${esc(label)} </span>${priceHtml}${volumeHtml}</td>`;
+    const beginnerHtml=key==='week'&&price!==null?`<small class="sina-ah-plain-label sina-ah-${beginner(m).tone}">${esc(beginner(m).label)}</small>`:'';
+    return `<td class="sina-ah-metric" data-period="${esc(key)}" title="${esc(title)}"><span class="sina-ah-period-label">${esc(label)} </span>${priceHtml}${volumeHtml}${beginnerHtml}</td>`;
   }
   function chartCell(data,staticMode){
     const week=metric(data,'week'),price=number(week.pct),volume=number(week.vol_pct);
@@ -173,8 +221,8 @@
         return `<tr class="sina-ah-side" data-side="${esc(side)}">${nameCell}${periods.map(([key,gl])=>metricCell(data,key,gl,decimals)).join('')}${chartCell(data,options.static)}</tr>`;
       }).join('');
       if(options.static) return `<tbody class="sina-ah-pair sina-ah-${stripe}" data-pair="${esc(name)}" data-code-a="${esc(codes.a)}" data-code-h="${esc(codes.h)}">${sideRows}</tbody>`;
-      const ai=pairAi(pair,false);
-      return `<tbody class="sina-ah-pair sina-ah-${stripe}" data-pair="${esc(name)}" data-code-a="${esc(codes.a)}" data-code-h="${esc(codes.h)}">${sideRows}<tr class="sina-ah-ai" data-ai="true"><td colspan="${headers.length}"><b aria-label="${esc(name)} AI 周解读">AI</b> <span>${esc(ai.summary)}</span>${ai.risk?` <small class="sina-ah-risk">${esc(ai.risk)}</small>`:''}</td></tr></tbody>`;
+      const ai=pairAi(pair,false),plain=beginnerPairText(pair,sides);
+      return `<tbody class="sina-ah-pair sina-ah-${stripe}" data-pair="${esc(name)}" data-code-a="${esc(codes.a)}" data-code-h="${esc(codes.h)}">${sideRows}<tr class="sina-ah-ai" data-ai="true"><td colspan="${headers.length}"><b aria-label="${esc(name)} AI 周解读">AI</b> <span data-sina-ah-beginner="true">${esc(plain)}</span> <small>${esc(ai.summary)}</small>${ai.risk?` <small class="sina-ah-risk">${esc(ai.risk)}</small>`:''}</td></tr></tbody>`;
     }).join('\n');
     return `<table class="sina-ah-table" aria-label="A+H 量价字符表格"><thead><tr>${head}</tr></thead>${body||`<tbody><tr><td colspan="${headers.length}">暂无 A+H 行情</td></tr></tbody>`}</table>`;
   }
@@ -188,5 +236,5 @@
     const accessible=STATUSES.map(([key,label])=>`${label} ${counts[key]} 对`).join('；');
     return `<div class="sina-ah-overview" data-state="ready"><div class="sina-ah-overview-title"><b>一周 A/H 共振</b></div><div class="sina-ah-overview-stats">${stats}</div><div class="sina-ah-stack" role="img" aria-label="${esc(accessible)}">${stack}</div></div>`;
   }
-  return {PERIODS,SIDES,STATUSES,esc,number,tone,pct,bar,metric,sideData,sideAvailable,overview,pairAi,groupSummary,code,width,renderTable,renderOverview,renderText};
+  return {PERIODS,SIDES,STATUSES,esc,number,tone,pct,bar,metric,sideData,sideAvailable,overview,pairAi,groupSummary,code,width,renderTable,renderOverview,renderText,beginner,beginnerPairText,beginnerExample,beginnerGuide};
 });
