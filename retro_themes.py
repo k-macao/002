@@ -205,6 +205,12 @@ def _theme_from_line(line: str) -> dict:
     shadow = _rgba(ink, 0.20 if not dark else 0.45)
     up_base = "#79e29a" if dark else "#176b3a"
     down_base = "#ff9b94" if dark else "#a12622"
+    # 强调色同时承担「小面积填充」与「关键数据文字」两种语义；后者需达到
+    # 正文对比度，不能直接拿高饱和底色当小字。页面底色也向纸面收敛，
+    # 保留主题纸色 / 字体 / 造型，但不再用整屏彩色背景制造视觉噪声。
+    accent_text = _semantic_color(paper, lift, accent)
+    page_soft = _mix(paper, ink, 0.055 if not dark else 0.08)
+    warn_text = _semantic_color(paper, lift, "#b57a16" if dark else "#93600a")
     return {
         "id": int(slug[:2]),
         "slug": slug,
@@ -212,7 +218,10 @@ def _theme_from_line(line: str) -> dict:
         "paper": paper,
         "ink": ink,
         "accent": accent,
+        "accent_text": accent_text,
         "page": page,
+        "page_soft": page_soft,
+        "warn_text": warn_text,
         "shape": shape,
         "font_key": font,
         "font": _FONT_STACKS[font],
@@ -376,84 +385,36 @@ def _motif_css(theme: dict) -> str:
 
 
 def render_css(theme: dict | str | None, *, style_tag: bool = True) -> str:
-    """生成一个主题的兼容 CSS；``None`` 返回空串。
+    """生成一套克制的主题 CSS；``None`` 返回空串。
 
-    CSS 自定义属性都带原版字面色 fallback：阅读端不支持变量时，仍可回退到
-    原有现代金融 App 样式，不把正文变成无样式文本。
+    主题只提供纸色、墨色、一个强调色、字体与造型。页面底色向纸面收敛，
+    取消整屏纹理、彩色页头和标签色块；关键数据使用经过对比度校验的
+    ``accent_text``，涨跌仍只使用 up/down。基底组件由 ``push_ui`` 提供，
+    因此 53 套主题共享同一套间距、图标尺寸和信息层级。
     """
     theme = get_theme(theme) if not isinstance(theme, dict) else theme
     if not theme:
         return ""
     shape = _SHAPES[theme["shape"]]
-    shadow = shape["shadow"].format(
-        shadow=theme["shadow_color"],
-        bevel_light=_rgba("#ffffff", 0.72),
-        bevel_dark=_rgba("#000000", 0.42),
-    )
-    card_extra = shape.get("card", "")
-    header_css = shape.get("header", "")
-    tag_css = shape.get("tag", "")
-    motif = _motif_css(theme)
     slug = html.escape(theme["slug"], quote=True)
     name = html.escape(theme["name"], quote=True)
     css = (
-        f"/* Retro Design System · {name} · {slug} · MIT */"
+        f"/* Retro Design System · {name} · {slug} · MIT · restrained */"
         ":root{"
-        f"--rz-paper:{theme['paper']};--rz-ink:{theme['ink']};"
-        f"--rz-muted:{theme['muted']};--rz-lift:{theme['lift']};"
-        f"--rz-rule:{theme['rule']};--rz-accent:{theme['accent']};"
-        f"--rz-on-accent:{theme['on_accent']};--rz-page:{theme['page']};"
-        f"--rz-up:{theme['up']};--rz-down:{theme['down']};"
-        f"--rz-font:{theme['font']};--rz-radius:{shape['radius']};"
-        f"--rz-border-w:{shape['border']};--rz-border-style:{shape['border_style']};"
-        f"--rz-shadow:{shadow};"
+        f"--rz-paper:{theme['paper']};--rz-accent:{theme['accent']};"
+        f"--font:{theme['font']};--page:{theme['page_soft']};"
+        f"--paper:{theme['paper']};--lift:{theme['lift']};"
+        f"--ink:{theme['ink']};--muted:{theme['muted']};"
+        f"--rule:{theme['rule']};--accent:{theme['accent']};"
+        f"--on-accent:{theme['on_accent']};--accent-ink:{theme['accent_text']};"
+        f"--up:{theme['up']};--down:{theme['down']};--warn:{theme['warn_text']};"
+        f"--radius:{shape['radius']};--bw:{shape['border']};"
+        f"--bs:{shape['border_style']};"
         "}"
-        # 每条 var() 都带本主题字面色 fallback：支持自定义属性的阅读端套新肤，
-        # 不支持的阅读端则回退基底现代金融样式，不出现无颜色/无字体的裸文本。
-        f"body,td,div,span,a{{font-family:var(--rz-font,{_BASE_FONT});}}"
-        f".bg{{background-color:var(--rz-page,{theme['page']});color:var(--rz-ink,{theme['ink']});{motif}}}"
-        f".card,.card-m{{background:var(--rz-paper,{theme['paper']});color:var(--rz-ink,{theme['ink']});"
-        f"border:var(--rz-border-w,{shape['border']}) var(--rz-border-style,{shape['border_style']}) var(--rz-rule,{theme['rule']});"
-        f"border-radius:var(--rz-radius,{shape['radius']});box-shadow:var(--rz-shadow,{shadow});{card_extra}}}"
-        f".hdr{{{header_css}}}"
-        + (".hdr .tag{background:var(--rz-paper);color:var(--rz-ink);border-color:var(--rz-rule);}"
-           if theme["shape"] in {"bevel", "glossy"} else "")
-        + f".tag{{background:var(--rz-accent,{theme['accent']});color:var(--rz-on-accent,{theme['on_accent']});{tag_css}}}"
-        ".tag-d,.hl-d{background:var(--rz-lift);color:var(--rz-muted);}"
-        ".tag-w{background:var(--rz-paper);color:var(--rz-ink);border-color:var(--rz-rule);}"
-        ".tag.num,.hl.num{color:var(--rz-ink)!important;background:transparent!important;}"
-        ".tag-d.num,.hl-d.num{color:var(--rz-muted)!important;background:transparent!important;}"
-        ".sub,.td-n,.ev,.ftr,.idx-n{color:var(--rz-muted);}"
-        ".txt,.td-t,.td-p,.idx-p,.idx-c,.hl{color:var(--rz-ink);}"
-        ".lnk{color:var(--rz-ink);text-decoration-color:var(--rz-accent);}"
-        ".up{color:var(--rz-up);}.dn{color:var(--rz-down);}"
-        ".tbl-sub,.tbl{border-color:var(--rz-rule);}"
-        ".tbl-idx{background:var(--rz-paper);border-color:var(--rz-rule);border-radius:var(--rz-radius);}"
-        ".seg i{background:var(--rz-rule);border-radius:var(--rz-radius);}"
-        ".seg i.on,.mtx i.on{background:var(--rz-accent);}"
-        ".mtx i{background:var(--rz-rule);border-radius:var(--rz-radius);}"
-        "a{color:var(--rz-ink);text-decoration-color:var(--rz-accent);}"
-        ".sina-ah-push-table th,.sina-ah-push-table td{border-color:var(--rz-rule);}"
-        ".sina-ah-push-table thead th{color:var(--rz-on-accent)!important;}"
-        ".sina-ah-push-table thead tr{background:var(--rz-accent)!important;}"
-        ".sina-ah-push-table small{color:inherit;}"
-        ".bg pre{background:var(--rz-ink)!important;color:var(--rz-paper)!important;}"
-        # 模块内仍有少量字面色内联样式；按原值做语义映射，避免为了主题
-        # 改动各业务渲染器。其它动态颜色（涨跌、热力、评级）保持原语义。
-        ".bg [style*='color:#111111'],.bg [style*='color:#111']{color:var(--rz-ink)!important;}"
-        ".bg [style*='color:#6b6b6b'],.bg [style*='color:#9a9a9a']{color:var(--rz-muted)!important;}"
-        ".bg [style*='color:#172019']{color:var(--rz-ink)!important;}"
-        ".bg [style*='color:#52614f'],.bg [style*='color:#718078']{color:var(--rz-muted)!important;}"
-        ".bg [style*='background:#ffffff'],.bg [style*='background:#fff']{background-color:var(--rz-paper)!important;}"
-        ".bg [style*='background:#f4f4f4'],.bg [style*='background:#e8e8e8']{background-color:var(--rz-lift)!important;}"
-        ".bg [style*='background:#ececec']{background-color:var(--rz-rule)!important;}"
-        ".bg div[style*='background:#172019'],.bg pre[style*='background:#172019']{background:var(--rz-ink)!important;}"
-        ".bg [style*='#e6e6e6'],.bg [style*='#d8e3cc']{border-color:var(--rz-rule)!important;}"
     )
     if not style_tag:
         return css
     return f'<style id="retro-theme" data-retro-theme="{slug}" data-retro-theme-name="{name}">{css}</style>'
-
 
 def theme_css(theme: dict | str | None) -> str:
     """``render_css`` 的兼容别名，返回完整 ``<style>`` 标签。"""

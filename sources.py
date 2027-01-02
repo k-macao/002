@@ -81,6 +81,7 @@ import indie_radar
 import indicator_lab
 import quant_daily
 import policy_impact
+import push_ui
 import risk007_market
 import sina_adapter as _sina_ad
 from urllib.parse import urlencode, urljoin
@@ -6508,7 +6509,8 @@ def build_html(
     """生成适合微信阅读的竖版长图文简报（内联样式，兼容 PushPlus HTML 模板）。
 
     视觉基调：现代金融 App 风（参考截图）。纯白页面底色 + 浅灰圆角卡片，
-    标题与重点用黑色粗体，柠檬绿（#b5e61d）做标签、高亮、点阵与分段进度条点缀，
+    推送采用五步设计系统：4/8pt 留白、单一强调色、统一线性图标、
+    15/13/11px 信息层级与真实数据图表；中性色承担结构，涨跌色只表达方向。
     辅助信息用中性灰，避免邮件客户端中的复杂布局。
     ``now`` 保留在接口中以兼容现有调用，但报告标题不展示推送时间。
     ``ah`` 为「A+H 溢价看板」报告（ah_pairs.analyze()）；None 或无行时整卡省略，
@@ -6557,19 +6559,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     if max_length is None:
         max_length = quota_max_length
 
-    # 简洁金融 App 配色（参考截图）：白底、浅灰卡片、黑色粗体、柠檬绿点缀。
-    # Retro 主题不修改这份基底 CSS 的长度/内容，而是在渲染末尾注入
-    # 覆盖样式；容量测试、既有推送与直接调用 build_html 的行为保持不变。
-    neon_green = "#b5e61d"   # 柠檬绿点缀：高亮 / 标签 / 进度条
-    ink = "#111111"
-    black = "#111111"
-    paper = "#ffffff"
-    paper_lift = "#f4f4f4"
-    muted = "#6b6b6b"
-    rule = "#e6e6e6"
-    gray_light = "#e4e4e4"
-    up_text = "#5f8f00"      # 上涨：深柠檬绿（白底可读）
-    danger_hi = "#767676"    # 下跌 / 承压：中性灰（单色点缀体系）
+    # 五步设计系统只保留语义 token（push_ui.base_css）：中性色承担结构，
+    # 强调色标主数据，涨跌色只表达方向；各业务渲染器不再各自维护色值。
 
     # 主题 CSS 由推送入口选定后传入；直接调用 build_html 且未传时保持原样式。
     theme_css = ""
@@ -6581,8 +6572,10 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
 
     analysis = analyze_brief(brief)
     bigv = analysis.get("big_v") or analyze_big_v(brief)
-    # 雷达：显式注入优先，其次按开关现抓（进程内 15 分钟内复用）
-    radar = radar if isinstance(radar, dict) else (
+    # 雷达：显式注入优先，其次按开关现抓（进程内 15 分钟内复用）。
+    # 容量极紧时，明确传入的报告仍按 L0 保留；自动抓取的附录先让位。
+    radar_explicit = isinstance(radar, dict)
+    radar = radar if radar_explicit else (
         analyze_indie_radar() if INDIE_RADAR_ENABLED else None)
     hl_tags = list(dict.fromkeys(
         analysis["sectors"] + analysis["sectors_up"] + analysis["sectors_down"]
@@ -6632,7 +6625,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             meta_bits.append(f"记分 {track['hits']}/{track['n']}（{track['rate']}%）")
         else:
             meta_bits.append("记分待积累")
-        head += f'<div class="sub" style="margin-top:2px;">{"　·".join(meta_bits)}</div>'
+        head += f'<div class="sub mt-1">{"　·".join(meta_bits)}</div>'
         evidence_rows = []
         for ev in entry["evidence"]:
             evidence_rows.append(
@@ -6651,7 +6644,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         opp_rows.append(_opp_row(rank, entry, False))
     if not opportunity_sectors:
         opp_rows.append(
-            f'<tr><td colspan="2" class="sub" style="padding:6px 0;">'
+            f'<tr><td colspan="2" class="sub cell-pad">'
             f'今日样本中暂无净多头信号占优的板块，等待新数据。</td></tr>'
         )
     if pressure_sectors:
@@ -6669,7 +6662,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 + (f"（{_trunc(str(t.get('reason') or ''), 18)}）" if t.get("reason") else "")
                 for t in dt_rows)
             opp_rows.append(
-                f'<tr><td colspan="2" class="sub" style="padding:6px 0;">'
+                f'<tr><td colspan="2" class="sub cell-pad">'
                 f'龙虎榜佐证（同花顺 · {dt.get("trade_date") or "最近交易日"}）：{detail}。</td></tr>')
 
     opportunities_card = (
@@ -6767,7 +6760,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
 
     if not policy["buckets"]:
         policy_rows.append(
-            f'<tr><td colspan="2" class="sub" style="padding:6px 0;">'
+            f'<tr><td colspan="2" class="sub cell-pad">'
             f'当日样本中暂无政策面信号可统计，等待数据源刷新。</td></tr>'
         )
 
@@ -6781,7 +6774,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             parts.append(f'<div class="ev">{_esc(str(c.get("text") or ""))}</div>')
         if not parts:
             return ""
-        return f'<div style="margin-top:4px;">{"".join(parts)}</div>'
+        return f'<div class="mt-1">{"".join(parts)}</div>'
 
     def _policy_institution_html(tight: bool = False) -> str:
         """AI 风险点：整段直搬 k-macao/007 最新真实推送的同一栏目。
@@ -6821,26 +6814,26 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                     for hit in hit_items:
                         hit_text = re.sub(r"^-\s*", "", hit)
                         li_parts.append(
-                            f'<li style="margin:2px 0;">{_risk_inline(hit_text)}</li>')
+                            f'<li class="risk-li">{_risk_inline(hit_text)}</li>')
                     risk_parts.append(
-                        '<ul style="margin:3px 0 3px 16px;padding:0;">'
+                        '<ul class="risk-list">'
                         + "".join(li_parts) + '</ul>')
             elif kind == "subheading":
                 text = str(block.get("text") or "")
                 if text:
                     risk_parts.append(
-                        f'<div style="margin-top:4px;font-weight:600;">{_risk_inline(text)}</div>')
+                        f'<div class="mt-1 risk-emphasis">{_risk_inline(text)}</div>')
             elif kind == "quote":
                 text = str(block.get("text") or "")
                 if text:
                     risk_parts.append(
-                        f'<div style="margin-top:3px;padding-left:8px;border-left:2px solid {rule};">'
+                        f'<div class="risk-evidence">'
                         f'{_risk_inline(text)}</div>')
             else:
                 text = str(block.get("text") or "")
                 if text:
                     risk_parts.append(
-                        f'<div style="margin-top:3px;">{_risk_inline(text)}</div>')
+                        f'<div class="mt-1">{_risk_inline(text)}</div>')
         ai_risk_html = "".join(risk_parts)
         if tight:
             # 容量收敛档沿用原有的首行短引：完整 007 原文只在常规档输出。
@@ -6853,18 +6846,16 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             if len(first_pt) > 40:
                 first_pt = first_pt[:40].rstrip("，；、： ") + "…"
             return (
-                f'<section id="aiRiskPoints" style="margin:6px 0 4px;padding:6px 8px;border:1px dashed {rule};border-radius:6px;'
-                f'font-size:11px;line-height:1.5;color:{ink};">'
+                f'<section id="aiRiskPoints" class="risk-points risk-points-compact">'
                 f'<b>{_esc(digest)}：</b>{_esc(first_pt)}'
                 f'</section>'
             )
         # section + id=aiRiskPoints：meta_text / 推送闸门整段保护，007 原文不
         # 被分句规则、去 AI 味规则删改。
         return (
-            f'<section id="aiRiskPoints" style="margin:8px 0 6px;padding:8px 10px;border:1px dashed {rule};border-radius:6px;'
-            f'font-size:11px;line-height:1.55;color:{ink};">'
-            f'<div style="font-weight:700;margin-bottom:4px;color:{ink};">研报 ai 分析</div>'
-            f'<div style="font-weight:600;color:{ink};margin-bottom:2px;">{_esc(digest)}</div>'
+            f'<section id="aiRiskPoints" class="risk-points">'
+            f'<div><b>研报 ai 分析</b></div>'
+            f'<div><b>{_esc(digest)}</b></div>'
             + ai_risk_html
             + f'</section>'
         )
@@ -6885,12 +6876,12 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         return (
             f'<div class="card"><div class="hdr"><span class="tag">AI 政策分析</span>'
             f'<span class="sub">{policy["mentions"]} 条政策提及 · {policy["sources_hit"]} 个数据源</span></div>'
-            f'<div style="font-size:10px;color:{muted};margin:2px 0 3px;">① 核心结论</div>'
+            f'<div class="policy-step">① 核心结论</div>'
             f'<div class="txt">{_hl_policy(policy["headline"])}</div>'
-            f'<div style="font-size:10px;color:{muted};margin:6px 0 3px;">② 维度热度与官方口径</div>'
+            f'<div class="policy-step">② 维度热度与官方口径</div>'
             f'<table class="tbl-sub">{"".join(rows)}</table>'
             f'{_policy_extra_html(tight)}'
-            f'<div style="font-size:10px;color:{muted};margin:6px 0 2px;">③ 机构研报交叉验证</div>'
+            f'<div class="policy-step">③ 机构研报交叉验证</div>'
             f'{_policy_institution_html(tight)}'
             f'<div class="ftr">政策取向由鹰派 / 鸽派词库判定（否定表述自动反转，如「不再那么鸽派」计为鹰派）· '
             f'结构按「核心结论 → 维度与官方口径 → 机构研报交叉验证」组织 · 与「AI 每日总结」「AI 板块机会」共用同一批抓取标题</div></div>'
@@ -6913,7 +6904,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             cls = "tag-w"
         return f'<span class="{cls}">{_esc(text)}</span>'
 
-    def _hot_block(hm: dict, lvl: int, ink: str = "#111") -> str:
+    def _hot_block(hm: dict, lvl: int) -> str:
         """「市场热度（同花顺热榜）」一行：热股 Top5（↑↓ 趋势）+ 专题 Top3。
 
         level 0（摘要版）不渲染（容量口径）；无 market_hot（无 key / 接口失败）→ ""。
@@ -6934,7 +6925,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             bits.append("专题 " + "、".join(
                 _esc(_trunc(str(topic.get("title") or ""), 26)) for topic in topics[:3]))
         return (
-            f'<div style="margin-top:6px;color:{ink};font-size:11px;">'
+            f'<div class="ev">'
             f'<span class="tag">市场热度</span> {" · ".join(bits)}'
             f'<span class="sub">（同花顺热榜）</span></div>'
         )
@@ -7017,12 +7008,9 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             sub_bits.append(f"截至 {hhmm}")
         row_html = []
         for i, g in enumerate(groups):
-            divider = "" if i == 0 else f"border-top:1px dashed {rule};"
             row_html.append(
-                f'<div class="jin10-sum" style="display:grid;'
-                f'grid-template-columns:4.5em minmax(0,1fr);gap:6px;padding:4px 0;'
-                f'font-size:12px;line-height:1.55;{divider}">'
-                f'<b style="font-weight:800;">{_esc(g["theme"])}</b>'
+                f'<div class="jin10-sum">'
+                f'<b>{_esc(g["theme"])}</b>'
                 f'<span>{_esc(g["summary"])}</span></div>'
             )
         rows = "".join(row_html)
@@ -7079,38 +7067,28 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         if pulled_at:
             sub_bits.append(f"拉取 {pulled_at}")
         sub_bits.append("来源 新浪财经MCP")
-        # 方向标签配色
-        direction_style = {"up": ("持有", "#28651f"), "down": ("空仓", "#a52e36"),
-                           "flat": ("观望", "#52614f"), "missing": ("缺数", "#718078")}
-        vol_state_style = {"收缩": "#28651f", "扩张": "#a52e36",
-                           "持平": "#52614f", "不足": "#718078"}
-        ink = "#111111"
-        muted = "#6b6b6b"
-        rule = "#e6e6e6"
+        direction_style = {"up": ("持有", "tone-up"), "down": ("空仓", "tone-down"),
+                           "flat": ("观望", "tone-flat"), "missing": ("缺数", "tone-missing")}
+        vol_state_style = {"收缩": "tone-up", "扩张": "tone-down",
+                           "持平": "tone-flat", "不足": "tone-missing"}
         lines = []
-        # 概览行
         counts = tsum["counts"]
         overview_bits = []
-        for key, label, color in (("up", "持有", "#28651f"), ("down", "空仓", "#a52e36"),
-                                   ("flat", "观望", "#52614f")):
+        for key, label in (("up", "持有"), ("down", "空仓"), ("flat", "观望")):
             if counts.get(key):
                 overview_bits.append(
-                    f'<span style="color:{color};font-weight:700;">{label} {counts[key]}</span>')
+                    f'<b><span class="tone-{key}">{label} {counts[key]}</span></b>')
         avg_pos = tsum["avg_position"]
         if avg_pos is not None:
-            overview_bits.append(
-                f'<span style="color:{muted};">平均仓位 {avg_pos}</span>')
+            overview_bits.append(f'<span class="sub">平均仓位 {avg_pos}</span>')
         if overview_bits:
             lines.append(f'<div class="ev"><b>概览</b> ' + ' / '.join(overview_bits) + '</div>')
-        # 逐侧明细表
         headers = (('标的·侧', '30%'), ('主窗口收益', '18%'), ('方向', '10%'),
                    ('波动率', '14%'), ('波动状态', '12%'), ('仓位', '10%'))
-        head = ''.join(f'<th scope="col" style="width:{w};color:#ffffff;text-align:left;'
-                       f'white-space:nowrap;">{_esc(l)}</th>' for l, w in headers)
+        head = ''.join(f'<th scope="col" class="ah-th" style="width:{w};">{_esc(l)}</th>'
+                       for l, w in headers)
         rows = []
-        stripes = ("#f1f6e9", "#ffffff")
         for index, (pair, side, side_label, sig) in enumerate(sides_with_data):
-            stripe = stripes[index % 2]
             name = str(pair.get("name") or "")
             code = ""
             codes = pair.get("codes") if isinstance(pair.get("codes"), dict) else {}
@@ -7119,43 +7097,39 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             elif data_symbol := str(pair.get(side, {}).get("symbol") or ""):
                 code = data_symbol
             visible = f"{name}·{side_label}" if side == "a" else side_label
-            name_html = (f'<th scope="row" style="text-align:left;color:#172019;'
-                         f'white-space:nowrap;"><b>{_esc(visible)}</b>'
-                         + (f'<small style="display:block;color:#52614f;font-size:9px;">{_esc(code)}</small>' if code else '')
+            name_html = (f'<th scope="row" class="ah-name"><b>{_esc(visible)}</b>'
+                         + (f'<small class="ah-code">{_esc(code)}</small>' if code else '')
                          + '</th>')
             # 主窗口收益
             primary = sig.get("primary_label") or ""
             win = (sig.get("windows") or {}).get(primary) or {}
             ret = win.get("return")
             ret_text = f"{ret:+.2%}" if isinstance(ret, (int, float)) else "—"
-            ret_color = "#28651f" if isinstance(ret, (int, float)) and ret > 0 else (
-                "#a52e36" if isinstance(ret, (int, float)) and ret < 0 else muted)
+            ret_tone = push_ui.tone_class(ret, missing="tone-missing") or "tone-flat"
             # 方向
-            dir_label, dir_color = direction_style.get(sig.get("direction") or "missing",
-                                                       ("缺数", "#718078"))
+            dir_label, dir_tone = direction_style.get(sig.get("direction") or "missing",
+                                                      ("缺数", "tone-missing"))
             # 波动率
             vol = sig.get("volatility")
             vol_text = f"{vol:.2%}" if isinstance(vol, (int, float)) else "—"
             # 波动状态
             vstate = sig.get("vol_state") or "不足"
-            vstate_color = vol_state_style.get(vstate, muted)
+            vstate_tone = vol_state_style.get(vstate, "tone-missing")
             # 仓位
             pos = sig.get("position")
             pos_text = f"{pos:.0%}" if isinstance(pos, (int, float)) else "—"
-            pos_color = "#28651f" if isinstance(pos, (int, float)) and pos > 0 else muted
+            pos_tone = push_ui.tone_class(pos, missing="tone-missing") or "tone-flat"
             rows.append(
-                f'<tr bgcolor="{stripe}" style="background:{stripe};">'
+                f'<tr class="tsmom-row">'
                 f'{name_html}'
-                f'<td style="color:{ret_color};font-weight:700;white-space:nowrap;">{ret_text}</td>'
-                f'<td style="color:{dir_color};font-weight:700;white-space:nowrap;">{dir_label}</td>'
-                f'<td style="white-space:nowrap;">{vol_text}</td>'
-                f'<td style="color:{vstate_color};white-space:nowrap;">{vstate}</td>'
-                f'<td style="color:{pos_color};font-weight:700;white-space:nowrap;">{pos_text}</td>'
+                f'<td class="{ret_tone}"><b>{ret_text}</b></td>'
+                f'<td class="{dir_tone}"><b>{dir_label}</b></td>'
+                f'<td>{vol_text}</td>'
+                f'<td class="{vstate_tone}">{vstate}</td>'
+                f'<td class="{pos_tone}"><b>{pos_text}</b></td>'
                 f'</tr>')
-        body = (f'<table class="sina-ah-push-table" role="table" cellpadding="4" cellspacing="0" '
-                f'style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:11px;'
-                f'line-height:1.35;"><thead><tr bgcolor="#172019" style="background:#172019;">{head}</tr></thead>'
-                f'{"".join(rows)}</table>')
+        body = (f'<table class="sina-ah-push-table" role="table" cellpadding="4" cellspacing="0">'
+                f'<thead><tr>{head}</tr></thead>{"".join(rows)}</table>')
         return (f'<div class="card"><div class="hdr"><span class="tag">时序动量跟踪</span>'
                 f'<span class="sub">{" · ".join(sub_bits)}</span></div>'
                 + ''.join(lines) + body
@@ -7325,9 +7299,9 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'<div class="card"><div class="hdr"><span class="tag">AI 情绪热力图</span>'
                 f'<span class="sub">{total_hit} 个关键词 · {total_mentions} 条线索</span></div>'
                 f'<div class="txt">{headline_hm}</div>'
-                f'<div style="margin:6px 0;color:{ink};font-size:11px;"><span class="{bias_cls}">{_esc(overall_bias)}</span> '
+                f'<div class="ev"><span class="{bias_cls}">{_esc(overall_bias)}</span> '
                 f'<span class="sub">Top 4：{top_line}</span></div>'
-                f'<div style="margin:4px 0;color:{ink};font-size:10px;">新纳入 ETF：'
+                f'<div class="ev">新纳入 ETF：'
                 f'{_esc(" / ".join(str(x.get("code") or "").replace(".HK", "") for x in (heatmap.get("new_listings") or [])))}'
                 f'<span class="sub">（3599·3566·3585·3197 设 HKD/CNY/USD 多柜台）</span></div>'
                 f'<div class="ftr">完整热力网格（{total_hit} 词 × 9 维指标）在 <span class="hl">/api/heatmap</span> 可查；线索列表不展示，仅统计信号，不作为投资依据。</div></div>'
@@ -7340,58 +7314,49 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             pair = shown[idx:idx+2]
             cells = []
             for kw in pair:
-                # 左框颜色由情绪决定（偏多=柠檬绿，偏空=中性灰，中性=浅灰）
-                border = neon_green if kw.get("sentiment_label") == "偏多" else ("#9a9a9a" if kw.get("sentiment_label") == "偏空" else "#e2e2e2")
                 heat = kw.get("heat", 0)
                 heat_label = kw.get("heat_level", "")
                 sentiment_label = kw.get("sentiment_label", "中性")
                 rating = kw.get("rating", "")
                 flow = kw.get("flow", "观望")
                 risk = kw.get("risk", "低")
-                # 热度条宽度=heat%
-                bar_color = neon_green if kw.get("sentiment", 0) > 0.2 else ("#9a9a9a" if kw.get("sentiment", 0) < -0.2 else "#d4d4d4")
-                # 徽章底色：正向=柠檬绿，负向=浅灰，中性=白底细线
+                heat_tone = ("heat-up" if sentiment_label == "偏多" else
+                             ("heat-down" if sentiment_label == "偏空" else "heat-flat"))
                 if rating.startswith("强多") or "偏多" in rating:
-                    rating_css = f"background:{neon_green};color:{black};"
+                    rating_cls = "up"
                 elif "偏空" in rating or "强空" in rating:
-                    rating_css = "background:#e8e8e8;color:#6b6b6b;"
+                    rating_cls = "down"
                 else:
-                    rating_css = f"background:#ffffff;color:{muted};border:1px solid {rule};"
-                if flow == "流入":
-                    flow_css = f"background:{neon_green};color:{black};"
-                elif flow == "流出":
-                    flow_css = "background:#e8e8e8;color:#6b6b6b;"
-                else:
-                    flow_css = f"background:#ffffff;color:{muted};border:1px solid {rule};"
-                risk_css = f"background:#ffffff;color:{muted};border:1px solid {rule};"
+                    rating_cls = ""
+                flow_cls = "up" if flow == "流入" else ("down" if flow == "流出" else "")
                 concept = _esc(kw.get("concept") or kw.get("tag") or "")
                 pair_detail = _esc(kw.get("etf_pair_text") or "")
-                hint = _esc(kw.get("hint") or "")
                 counters_text = _esc(kw.get("etf_counters_text") or "")
-                counters_html = (f'<div style="font-size:9px;color:{muted};margin-top:2px;line-height:1.35;">'
-                                 f'多柜台：{counters_text}</div>') if counters_text else ""
-                # 线索列表不展示：格子只保留信号计数（标题/来源/时间“当日”/情绪标签 利好/利空/中性 不再列出）
+                counters_html = (f'<div class="hdetail">多柜台：{counters_text}</div>'
+                                 if counters_text else "")
+                # 线索列表不展示：格子只保留信号计数，装饰色只标方向。
                 ev_html = f'<div class="ev">信号 {kw.get("bull",0)}:{kw.get("bear",0)} · 线索列表不展示</div>'
                 cell = (
-                    f'<td style="width:50%;vertical-align:top;padding:6px;border:1px solid {rule};border-left:4px solid {border};background:{paper};">'
-                    f'<div style="display:flex;justify-content:space-between;align-items:baseline;gap:6px;"><b style="font-size:12px;">{_esc(kw.get("keyword") or "")}</b>'
-                    f'<span style="color:{muted};font-size:10px;">{_esc(kw.get("tag") or "")}</span></div>'
-                    f'<div style="font-size:10px;color:{muted};margin-top:1px;"><b>{concept}</b></div>'
-                    f'<div style="font-size:9px;color:{muted};margin-top:2px;line-height:1.35;">{pair_detail}</div>'
+                    f'<td class="hcell {heat_tone}">'
+                    f'<div class="hhead"><b class="hname">{_esc(kw.get("keyword") or "")}</b>'
+                    f'<span class="hmeta">{_esc(kw.get("tag") or "")}</span></div>'
+                    f'<div class="hmeta"><b>{concept}</b></div>'
+                    f'<div class="hdetail">{pair_detail}</div>'
                     f'{counters_html}'
-                    f'<div style="height:6px;background:#ececec;border-radius:3px;margin:5px 0;overflow:hidden;"><div style="height:100%;width:{heat}%;background:{bar_color};border-radius:3px;"></div></div>'
-                    f'<div style="font-size:10px;color:{ink};line-height:1.5;"><b>{_esc(heat_label)}</b>·热度<b>{heat}</b>｜情绪<b>{_esc(sentiment_label)}</b>（净{kw.get("net",0):+d}）｜{kw.get("sources",0)}源·{kw.get("mentions",0)}条</div>'
-                    f'<div style="margin-top:4px;">'
-                    f'<span style="font-size:10px;{rating_css}padding:1px 4px;border-radius:3px;">{_esc(rating)}</span> '
-                    f'<span style="font-size:10px;{flow_css}padding:1px 4px;border-radius:3px;">{_esc(flow)}</span> '
-                    f'<span style="font-size:10px;{risk_css}padding:1px 4px;border-radius:3px;">风险{_esc(risk)}</span>'
-                    f'</div>'
-                    f'{ev_html}'
-                    f'</td>'
+                    f'<div class="meter" role="img" aria-label="热度 {heat}/100">'
+                    f'<i style="width:{heat}%"></i></div>'
+                    f'<div class="hread"><b>{_esc(heat_label)}</b>·热度<b>{heat}</b>'
+                    f'｜情绪<b>{_esc(sentiment_label)}</b>（净{kw.get("net",0):+d}）'
+                    f'｜{kw.get("sources",0)}源·{kw.get("mentions",0)}条</div>'
+                    f'<div class="srow">'
+                    f'<span class="spill {rating_cls}">{_esc(rating)}</span>'
+                    f'<span class="spill {flow_cls}">{_esc(flow)}</span>'
+                    f'<span class="spill">风险{_esc(risk)}</span></div>'
+                    f'{ev_html}</td>'
                 )
                 cells.append(cell)
             if len(cells) == 1:
-                cells.append(f'<td style="width:50%;padding:6px;"></td>')
+                cells.append('<td class="hempty"></td>')
             rows.append(f'<tr>{"".join(cells)}</tr>')
         # 指标说明（level>=1 全量，level 0 只列核心 4 个）
         indicators = heatmap.get("indicators") or []
@@ -7420,8 +7385,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             if press:
                 parts.append(f'<span class="tag-d">承压</span> {"、".join(_esc(k.get("keyword") or "") for k in press[:2])}')
             if parts:
-                top_html = f'<div style="margin-top:6px;color:{ink};font-size:11px;">{"　".join(parts)}</div>'
-        hot_html = _hot_block(heatmap, level, ink=ink)
+                top_html = f'<div class="ev">{"　".join(parts)}</div>'
+        hot_html = _hot_block(heatmap, level)
         # 本版新纳入的 8 只港交所 ETF（含多柜台），让读者在热力图头部直接看到产品池。
         new_items = heatmap.get("new_listings") or []
         new_html = ""
@@ -7432,10 +7397,8 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 for item in new_items if item.get("multi_counter")
             )
             new_html = (
-                f'<div style="border:1px dashed {rule};border-radius:6px;padding:6px;margin:6px 0;'
-                f'background:{paper};font-size:10px;color:{ink};line-height:1.5;">'
-                f'<b>本版新纳入 {len(new_items)} 只港交所 ETF</b>：{codes_line}'
-                f'<div class="sub">多柜台：{multi_line}；已映射进下方热力格子</div></div>'
+                f'<div class="ev"><b>本版新纳入 {len(new_items)} 只港交所 ETF</b>：'
+                f'{codes_line}<div class="sub">多柜台：{multi_line}；已映射进下方热力格子</div></div>'
             )
         # 改进：数值密度（NumberRate）+ Top3 关键词的首条证据（带原文链接角标）。
         num_text = ""
@@ -7458,14 +7421,14 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             f'<div class="card"><div class="hdr"><span class="tag">AI 情绪热力图</span>'
             f'<span class="sub">{total_hit} 个关键词 · {total_mentions} 条线索 · 信号 {total_signals} 条</span></div>'
             f'<div class="txt">{headline_hm}</div>'
-            f'<div style="margin:6px 0;"><span class="{bias_cls}">{_esc(overall_bias)}</span> '
+            f'<div class="ev"><span class="{bias_cls}">{_esc(overall_bias)}</span> '
             f'<span class="sub">{total_hit} 词命中{num_text} · {"跨源≥4为确认信号，1-2源为噪音" if level>=1 else ""}</span></div>'
             f'{new_html}'
             f'{top_html}'
             f'{hot_html}'
             f'{ev_html}'
-            f'<table class="tbl" style="margin-top:6px;">{"".join(rows)}</table>'
-            f'<table class="tbl-sub" style="margin-top:8px;">'
+            f'<table class="heat-grid">{"".join(rows)}</table>'
+            f'<table class="tbl-sub">'
             f'<tr><td colspan="2" class="td-hdr"><span class="tag">投资级指标说明</span> <span class="sub">9 维量化 · 阈值写死可复算</span></td></tr>'
             f'{ind_rows}</table>'
             f'<div class="ftr">每个格子=一个投资关键词并固定附两个港交所现有 ETF 及对应指数（多柜台产品同时标注 HKD / CNY / USD 柜台）；无纯主题产品时明确标注代理。热度深浅=关注度，颜色=情绪方向；线索列表不展示（完整数据在 /api/heatmap）；{"热度>75为沸腾需防拥挤，" if level>=1 else ""}仅统计信号，不作为投资依据。</div></div>'
@@ -7483,7 +7446,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'<span class="sub">{_esc(note)}</span></td></tr>')
 
     def _empty_row(text: str) -> str:
-        return f'<tr><td colspan="2" class="sub" style="padding:6px 0;">{_esc(text)}</td></tr>'
+        return f'<tr><td colspan="2" class="sub cell-pad">{_esc(text)}</td></tr>'
 
     def _modifier_summary() -> str:
         """Brief-safe policy-term output: one aggregate sentence, without per-term implications."""
@@ -7646,7 +7609,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             )
         review_rows_html = f'<table class="tbl-sub">' + "".join(review_rows) + "</table>"
         v = market_verdict(block)
-        verdict_sub = (f'<span class="sub" style="margin-left:6px;">{v["label"]}·强度{v["strength"]}'
+        verdict_sub = (f'<span class="sub verdict-sub">{v["label"]}·强度{v["strength"]}'
                        f'·置信{v["confidence"]}</span>')
         return (
             f'<div class="mkt-block{wrap}">'
@@ -7667,55 +7630,9 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
     # （多模型协同推理、模型清单那一大段注解文字）已按要求移除，推送内容与本地页面都不再展示。
     author = "作者：八爪 AI　　仅供参考，分析研究"
 
-    # 参考截图的两个标志性构件：分段进度条（前两段柠檬绿）+ 8×3 点阵矩阵（点亮一簇）。
-    seg_html = '<div class="seg"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div>'
-    _mtx_on = {12, 13, 14, 19, 20, 21, 22}
-    mtx_html = ('<div class="mtx">' + "".join(
-        '<i class="on"></i>' if i in _mtx_on else '<i></i>' for i in range(24)) + '</div>')
-
-    css = (
-        # Hallmark · de-AI floor（Nutlope/hallmark, MIT）：去眉标 / 装饰符号 / 中点元信息，
-        # 保留邮件客户端兼容的内联字面色与品牌字标（见 hallmark_deai.WAIVERS）。
-        f'<style>/* Hallmark · de-AI floor · 推送模板已按 rule 收敛装饰层 */'
-        f'body,td,div,span,a{{font-family:Arial,\'PingFang SC\',\'Microsoft YaHei\',\'Noto Sans SC\',sans-serif;box-sizing:border-box;}}'
-        f'.bg{{width:100%;max-width:100%;margin:0;padding:10px;background:{paper};color:{ink};word-break:break-word;}}'
-        f'.card{{margin:0 0 10px;background:{paper_lift};border:1px solid {rule};border-radius:10px;padding:9px 11px 7px;}}'
-        f'.card-m{{margin:0 0 10px;background:{paper_lift};border:1px solid {rule};border-radius:10px;padding:11px 12px;color:{ink};}}'
-        f'.seg{{display:flex;gap:4px;margin:0 0 9px;}}.seg i{{flex:1;height:5px;border-radius:3px;background:{gray_light};}}.seg i.on{{background:{neon_green};}}'
-        f'.cm-row{{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;}}.cm-body{{flex:1;min-width:170px;}}'
-        f'.mtx{{display:grid;grid-template-columns:repeat(8,8px);gap:3px;}}.mtx i{{width:8px;height:8px;border-radius:2px;background:{gray_light};}}.mtx i.on{{background:{neon_green};}}'
-        f'.hdr{{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-bottom:6px;border-bottom:1px solid {rule};}}'
-        f'.tag{{color:{black};background:{neon_green};padding:2px 5px;font-size:10px;font-weight:700;border-radius:3px;}}'
-        f'.tag-d{{color:#6b6b6b;background:#e8e8e8;padding:2px 5px;font-size:10px;font-weight:700;border-radius:3px;}}'
-        f'.tag-w{{color:{black};background:#ffffff;padding:2px 5px;font-size:10px;font-weight:700;border:1px solid {rule};border-radius:3px;}}'
-        f'.sub{{color:{muted};font-size:10px;}}'
-        f'.tbl{{width:100%;border-collapse:collapse;margin-top:4px;}}'
-        f'.tbl-sub{{width:100%;border-collapse:collapse;margin-top:6px;border-top:1px solid {rule};}}'
-        f'.sina-ah-push-table{{margin-top:5px;}}.sina-ah-push-table th,.sina-ah-push-table td{{vertical-align:middle;border-bottom:1px solid #d8e3cc;}}.sina-ah-push-table thead th{{border-bottom:2px solid #6d9b28;}}.sina-ah-push-table small{{font-size:9px;}}'
-        f'.tbl-idx{{width:100%;border-collapse:separate;border-spacing:0;margin-top:6px;background:#ffffff;border:1px solid {rule};border-radius:6px;}}'
-        f'.td-n{{width:22px;vertical-align:top;padding:4px 4px 4px 0;color:#9a9a9a;font-size:11px;}}'
-        f'.td-t{{vertical-align:top;padding:4px 0;color:{ink};font-size:12px;line-height:1.5;word-break:break-all;}}'
-        f'.td-p{{padding:4px 0 1px;color:{ink};font-size:12px;line-height:1.5;word-break:break-all;}}'
-        f'.td-hdr{{padding:6px 0 1px;}}'
-        f'.td-bdr{{border-bottom:1px solid {rule};}}'
-        f'.ev{{margin:2px 0 0 12px;color:{muted};font-size:11px;word-break:break-all;}}'
-        f'.lnk{{color:{ink};text-decoration:underline;text-decoration-color:{black};}}'
-        f'.hl{{color:{ink};font-weight:700;}}'
-        f'.hl-d{{color:#6b6b6b;background:#e8e8e8;padding:1px 3px;border-radius:3px;font-weight:700;}}'
-        f'.tag.num,.hl.num{{background:transparent;padding:0;border-radius:0;}}'
-        f'.tag-d.num,.hl-d.num{{background:transparent;padding:0;border-radius:0;}}'
-        f'.txt{{margin-top:4px;color:{ink};font-size:13px;line-height:1.5;word-break:break-all;}}'
-        f'.ftr{{margin-top:6px;padding-top:4px;border-top:1px solid {rule};color:{muted};font-size:10px;}}'
-        f'.idx-cell{{text-align:center;width:25%;padding:5px 2px;}}'
-        f'.idx-n{{color:{danger_hi};font-size:10px;}}'
-        f'.idx-p{{font-size:13px;font-weight:700;}}'
-        f'.idx-c{{color:{ink};font-size:10px;}}'
-        f'.up{{color:{up_text};}}.dn{{color:{danger_hi};}}'
-        f'.bdr-l{{border-left:1px solid {rule};}}'
-        f'.mkt{{margin-top:8px;padding-top:6px;border-top:1px solid {rule};}}'
-        f'.mkt-h{{margin:2px 0 4px;}}'
-        f'</style>'
-    )
+    # 五步设计系统：组件、间距、图标、字体和图表共用一份基底样式。
+    # 顶部只保留品牌与一句说明，不再放不承载数据的进度条 / 点阵装饰。
+    css = push_ui.base_css()
 
     def _render_quant(level: int = 1) -> str:
         """「AI 量化日报」卡片：五维信号 + 仓位中枢 + 风险，详情走 /api/quant 与 Markdown 归档。
@@ -7740,7 +7657,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             extra.append(gate)
         if not extra:
             return section
-        lines = "".join(f'<div class="sub" style="margin-top:3px;">{_esc(x)}</div>'
+        lines = "".join(f'<div class="sub mt-1">{_esc(x)}</div>'
                         for x in extra)
         marker = '<div class="ftr">'
         if marker in section:
@@ -7784,32 +7701,28 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 else:
                     badge = "个股"
                 line = (
-                    f'<div style="padding:6px 0;border-top:1px dashed {rule};font-size:12px;line-height:1.5;">'
+                    f'<div class="hk-radar-row">'
                     f'<b>{t.get("rank")}. {_esc(t.get("name"))}</b> '
-                    f'<span style="color:{muted};font-size:11px;">{_esc(t.get("code"))} · {badge} · {_esc(t.get("price_ref"))}</span>'
+                    f'<span class="sub">{_esc(t.get("code"))} · {badge} · {_esc(t.get("price_ref"))}</span>'
                 )
                 if level >= 2:
                     line += (
-                        f'<div style="color:{ink};margin-top:2px;">{_esc(t.get("thesis"))}</div>'
-                        f'<div style="color:{muted};font-size:11px;">催化：{_esc(t.get("catalyst"))}</div>'
+                        f'<div class="mt-1">{_esc(t.get("thesis"))}</div>'
+                        f'<div class="sub">催化：{_esc(t.get("catalyst"))}</div>'
                     )
                     if t.get("selection_reason"):
                         line += (
-                            f'<div style="color:{muted};font-size:11px;">入选理由：{_esc(t.get("selection_reason"))}</div>'
+                            f'<div class="sub">入选理由：{_esc(t.get("selection_reason"))}</div>'
                         )
                 line += '</div>'
                 rows.append(line)
         total_targets = (rep.get("counts") or {}).get("targets") or len(targets)
         return (
-            f'<div style="margin:10px 0 0;padding:12px 14px;background:{paper_lift};border:1px solid {rule};border-radius:10px;">'
-            f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">'
-            f'<b style="font-size:14px;color:{ink};">{col}</b>'
-            f'<span style="font-size:11px;color:{muted};">{as_of} · {total_targets} 个标的（含指数）</span>'
-            f'</div>'
-            f'<div style="font-size:12px;color:{ink};line-height:1.5;margin-bottom:4px;">{headline}</div>'
+            f'<div class="card"><div class="hdr"><span class="tag">{col}</span>'
+            f'<span class="sub">{as_of} · {total_targets} 个标的（含指数）</span></div>'
+            f'<div class="txt">{headline}</div>'
             + "".join(rows)
-            + f'<div style="margin-top:6px;font-size:10px;color:{muted};">{_esc(rep.get("disclaimer") or "")}</div>'
-            + '</div>'
+            + f'<div class="ftr">{_esc(rep.get("disclaimer") or "")}</div></div>'
         )
 
     def _render_indie_radar(level: int = 2) -> str:
@@ -7922,7 +7835,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'{chain_html}{ev_html}</td></tr>'
             )
         if not domains:
-            rows.append('<tr><td colspan="2" class="sub" style="padding:6px 0;">'
+            rows.append('<tr><td colspan="2" class="sub cell-pad">'
                         '当日样本暂无可用于框架推演的政治 / 地缘 / 经济证据。</td></tr>')
 
         scenarios = bigv.get("scenarios") or []
@@ -8038,31 +7951,18 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             )
 
         if level >= 1:
+            import hk_weekly_forecast
+            chart = hk_weekly_forecast.daily_chart(
+                targets, int(hk_weekly.get("horizon") or 7))
             rows.append(
-                '<tr><td colspan="2" class="td-hdr"><span class="tag-w">逐日路径</span> '
-                '<span class="sub">P(当日收盘相对锚定日上涨) · 80% 区间</span></td></tr>'
+                '<tr><td colspan="2" class="td-hdr"><span class="tag-w">方向字符图</span> '
+                '<span class="sub">只表示模型方向，不是实际行情</span></td></tr>'
             )
-            for step in range(1, int(hk_weekly.get("horizon") or 7) + 1):
-                cells = []
-                day_label = ""
-                for target in targets:
-                    daily = next((row for row in (target.get("daily") or [])
-                                  if row.get("step") == step), None)
-                    if not daily:
-                        continue
-                    day_label = str(daily.get("date") or "")
-                    cells.append(
-                        f'<span class="tag-w">{_esc(target.get("short") or "")}</span> '
-                        f'{float(daily.get("p_up") or 0) * 100:.0f}% '
-                        f'<span class="sub">{_esc(str(daily.get("band_low")))} – '
-                        f'{_esc(str(daily.get("band_high")))}</span>'
-                    )
-                if cells:
-                    rows.append(
-                        f'<tr><td class="td-n">T+{step}</td><td class="td-t">'
-                        f'<div><span class="sub">{_esc(day_label)}</span>　'
-                        f'{"　".join(cells)}</div></td></tr>'
-                    )
+            rows.append(
+                '<tr><td colspan="2" class="td-t">'
+                f'<pre class="chart-pre">{_esc(chart)}</pre>'
+                '<div class="ev">↑ 偏多　→ 中性　↓ 偏空　— 缺日</div></td></tr>'
+            )
 
         if level >= 1:
             rows.append(
@@ -8171,10 +8071,10 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         changes = analysis.get("changes")
         if isinstance(changes, dict) and changes.get("text"):
             bits.append(f"变化 {_esc(changes['text'])}")
-        meta_html = (f'<div class="sub" style="margin-top:4px;">{"　·".join(bits)}</div>'
+        meta_html = (f'<div class="sub mt-1">{"　·".join(bits)}</div>'
                      if bits else "")
         fa = analysis.get("falsifiers") or {}
-        fa_html = (f'<div class="sub" style="margin-top:2px;">{_esc(str(fa.get("text") or ""))}</div>'
+        fa_html = (f'<div class="sub mt-1">{_esc(str(fa.get("text") or ""))}</div>'
                    if level >= 1 and fa.get("text") else "")
         outline_html = ""
         if level >= 2:
@@ -8184,7 +8084,7 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
                 f'{_esc(o.get("line") or "")}</td></tr>'
                 for o in (analysis.get("outline") or []))
             if o_rows:
-                outline_html = (f'<table class="tbl-sub" style="margin-top:4px;">'
+                outline_html = (f'<table class="tbl-sub mt-1">'
                                 f'{o_rows}</table>')
         return (f'<div class="card"><div class="hdr"><span class="tag">AI 每日总结</span></div>'
                 f'<div class="txt">{headline}</div>{meta_html}{fa_html}{points_html}'
@@ -8201,14 +8101,15 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             else min(max_per_src, NEWS_ITEMS_PER_SOURCE))
         policy_deep_cards = _render_policy_deep(deep_level) if deep_level > 0 else ""
         heatmap_card = _render_heatmap(deep_level)
-        return (
-            f'{css}{theme_css}<div class="bg">'
-            f'<div class="card-m">{seg_html}'
-            f'<div class="cm-row"><div class="cm-body">'
-            f'<div style="color:{muted};font-size:10px;margin-bottom:3px;">全网 AI 调研　/　境内 × 境外</div>'
-            f'<div style="color:{ink};font-size:20px;font-weight:800;">八爪 AI·全景分析（对冲组合002）</div>'
-            f'<div style="color:{muted};font-size:11px;margin-top:4px;">对冲组合量化策略 · 全网 AI 调研境内外数据，由多个大模型混合部署。</div>'
-            f'</div>{mtx_html}</div></div>'
+        body = (
+            '<div class="bg">'
+            '<div class="card-m">'
+            '<div class="brow">'
+            f'{push_ui.icon("market")}'
+            '<div>'
+            '<div class="btitle">八爪 AI·全景分析（对冲组合002）</div>'
+            '<div class="bsub">对冲组合量化策略 · 全网 AI 调研境内外数据，由多个大模型混合部署。</div>'
+            '</div></div></div>'
             # 港股周度走势作为独立栏目置于开篇最前，然后才是每日总结；
             # 板块顺序：周度前瞻 → 结论（每日总结→量化仓位）→ 复盘（看盘→热力图→市场透视）
             # → 环境框架（政策分析→政策深度→大 V 推演）→ 机会选股（板块机会→挖掘机）
@@ -8227,15 +8128,20 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             + ("" if lean else _render_hk_radar(deep_level))
             + _render_jin10(deep_level)
             + _news_card(per_source)
-            + ("" if lean else _render_indie_radar(deep_level))
+            + (("" if max_length > 18000 or not radar_explicit
+                else _render_indie_radar(deep_level))
+               if lean else _render_indie_radar(deep_level))
             + ("" if lean else _indicator_lab_card(deep_level, indicator))
             + ("" if lean else _render_ah(deep_level))
             + ("" if lean else _render_tsmom(deep_level))
             + ("" if lean else _render_sina_ah(deep_level))
-            + f'<div style="margin:8px 0 0;color:{muted};font-size:10px;text-align:center;">数据仅供参考，不构成投资建议</div>'
-            + f'<div style="margin:6px 0 0;padding:6px 4px 0;border-top:1px solid {rule};color:{ink};font-size:10px;text-align:center;font-weight:700;">{_esc(author)}</div>'
+            + '<div class="page-note">数据仅供参考，不构成投资建议</div>'
+            + f'<div class="page-author">{_esc(author)}</div>'
             + '</div>'
         )
+        compact = lean or max_length < 20000
+        sheet = push_ui.base_css(compact=True, markup=body) if compact else css
+        return sheet + theme_css + push_ui.decorate_headers(body)
 
     # 容量收敛顺序：先降「政策深度 / 大 V 分析」的派生内容，再逐级收敛快讯列表，
     # 最后才整段省略快讯——「AI 每日总结 / 看盘 / 政策分析 / 板块机会 / 大 V 分析」主卡片始终保留，
@@ -8253,11 +8159,16 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
         if len(out) <= max_length:
             break
         out = _render_full(*plan)
-    if len(out) > max_length and max_length >= 19000:
-        # 普通账号 19,500 字档的最后防线：主分析链路保留，附录 / 选股 / 雷达让位。
-        # 小上限继续沿用各卡自身的 L1/L0 口径，不在此处整卡删除（量价、独立雷达有回归约束）。
+    if len(out) > max_length and max_length >= 8000:
+        # 最后防线：主分析链路保留，附录 / 选股 / 雷达连同其可选样式一起让位。
+        # 免费额度、普通账号与自定义紧容量共用同一套规则，保证推送真的发得出去。
+        # 先保留每源 1 条快讯；超长样本仍放不下时才整段省略，避免无谓损失信息。
+        lean_news = _render_full(1, 0, lean=True)
         lean = _render_full(0, 0, lean=True)
-        if len(lean) < len(out):
+        fitting = [candidate for candidate in (lean_news, lean) if len(candidate) <= max_length]
+        if fitting:
+            out = fitting[0]
+        elif len(lean) < len(out):
             out = lean
     # 说明 / 注解 / 解析 / 提醒类文字整段隐藏（规则见 meta_text.py）。
     # 数字类高亮去底（2026-12-07）：数字/日期 tag、hl 补 num class，关键词保持绿底。

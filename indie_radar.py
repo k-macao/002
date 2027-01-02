@@ -872,7 +872,7 @@ def page_section_html(report: dict) -> str:
     trend = report.get("trend") or {}
     if trend.get("label"):
         tier_bits.append(str(trend["label"]))
-    extra_html = (f'<p class="quant-summary" style="font-size:12px;margin:6px 0;">'
+    extra_html = (f'<p class="quant-summary ev">'
                   f'{_esc("　".join(tier_bits))}</p>') if tier_bits else ""
     wisdom = report.get("wisdom") or {}
     wisdom_html = ""

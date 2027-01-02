@@ -2948,7 +2948,7 @@ def build_html_section(report: dict, level: int = 1) -> str:
         f'{provenance_line}'
         f'<table class="tbl">{"".join(rows)}'
         f'<tr><td class="td-n">仓</td><td class="td-t"><div>权益仓位中枢 '
-        f'<b>{position["value"]}%</b>'
+        f'<b class="metric-lg">{position["value"]}%</b>'
         + (f'（较上日 {position["delta"]:+d}pct）' if position["delta"] is not None else "")
         + f'</div><div class="ev">· {_esc(_trunc(detail, 70))}</div></td></tr>'
         f'<tr><td class="td-n">!</td><td class="td-t"><div>{_esc(_trunc(risk_text, 90))}</div></td></tr>'

@@ -264,8 +264,8 @@ def _push_metric(data: dict, key: str, label: str, decimals: int) -> str:
         if key != 'week':
             return ''
         return (f'<div data-period="{_esc(key)}" aria-label="{_esc(label)}缺数" '
-                f'style="color:{COLORS["missing"]};white-space:nowrap;">{_esc(label)}缺数</div>')
-    color = COLORS[tone(price if number(price) is not None else volume)]
+                f'class="ah-metric tone-missing">{_esc(label)}缺数</div>')
+    tone_key = tone(price if number(price) is not None else volume)
     title = '；'.join(part for part in (
         f'{label}涨跌 {pct(price, decimals)}' if number(price) is not None else '',
         f'{label}日均量变 {pct(volume, decimals)}' if number(volume) is not None else '') if part)
@@ -276,8 +276,7 @@ def _push_metric(data: dict, key: str, label: str, decimals: int) -> str:
     else:
         text = f'{label} {pct(price, decimals)} / {pct(volume, decimals)}'
     return (f'<div data-period="{_esc(key)}" title="{_esc(title)}" '
-            f'style="color:{color};font-weight:700;white-space:normal;word-break:normal;overflow-wrap:normal;">'
-            f'{_esc(text)}</div>')
+            f'class="ah-metric tone-{tone_key}">{_esc(text)}</div>')
 
 
 def _push_chart(data: dict) -> str:
@@ -288,23 +287,21 @@ def _push_chart(data: dict) -> str:
         if number(value) is None:
             continue
         description = f"周{label} {pct(value)}"
-        lines.append(f'<div style="color:{COLORS[tone(value)]};font:9px/1.2 Consolas,PingFang SC,Microsoft YaHei,monospace;'
-                     f'white-space:nowrap;word-break:normal;overflow-wrap:normal;" '
-                     f'title="{_esc(description)}">{label} {_esc(bar(value))}</div>')
+        lines.append(f'<div class="ah-chart tone-{tone(value)}" title="{_esc(description)}">'
+                     f'{label} {_esc(bar(value))}</div>')
     return ''.join(lines)
 
 
 def _push_overview(pairs) -> str:
     counts = overview(pairs)
-    bits = [f'<span style="color:{color};font-weight:700;">{label} {counts[key]}</span>'
-            for key, label, color in STATUSES if counts[key]]
+    bits = [f'<b><span class="tone-{key}">{label} {counts[key]}</span></b>'
+            for key, label, _color in STATUSES if counts[key]]
     return '<div class="ev" data-sina-ah-overview="true"><b>共振</b> ' + ' / '.join(bits) + '</div>'
 
 
 def _push_table(pairs, start: int, periods, sides, decimals: int, level: int) -> str:
     headers = (('标的', '24%'), ('价 / 量', '48%'), ('周图', '28%'))
-    head = ''.join(f'<th scope="col" style="width:{width};color:#ffffff;text-align:left;'
-                   f'white-space:nowrap;word-break:normal;">{_esc(label)}</th>'
+    head = ''.join(f'<th scope="col" style="width:{width};" class="ah-th">{_esc(label)}</th>'
                    for label, width in headers)
     rows = []
     for index, pair in enumerate(pairs, start):
@@ -313,42 +310,39 @@ def _push_table(pairs, start: int, periods, sides, decimals: int, level: int) ->
         cells = []
         pair_available = any(side_available(side_data(pair, side), periods) for side, _ in sides)
         if not pair_available:
-            cells.append(f'<tr data-empty-pair="true" bgcolor="{stripe}" style="background:{stripe};">'
-                         f'<th scope="row" style="text-align:left;color:#172019;white-space:nowrap;">'
-                         f'<b>{_esc(name)}</b></th><td colspan="2" data-empty="true" '
-                         f'style="color:#52614f;">A/H 暂无行情</td></tr>')
+            cells.append(f'<tr data-empty-pair="true" bgcolor="{stripe}" class="ah-empty-row">'
+                         f'<th scope="row" class="ah-name"><b>{_esc(name)}</b></th>'
+                         f'<td colspan="2" data-empty="true" class="tone-missing">A/H 暂无行情</td></tr>')
             rows.append(f'<tbody data-pair="{_esc(name)}">{"".join(cells)}</tbody>')
             continue
         for position, (side, side_label) in enumerate(sides):
             data = side_data(pair, side)
             code = _code(pair, side)
             available = side_available(data, periods)
-            details = [f'<small style="display:block;color:#52614f;font-size:9px;line-height:1.2;">{_esc(code)}</small>'] if code and available else []
+            details = [f'<small class="ah-code">{_esc(code)}</small>'] if code and available else []
             visible_name = f'{name}·{side_label}' if position == 0 else side_label
             name_html = (f'<th scope="row" aria-label="{_esc(name)}·{_esc(side_label)}" '
-                         f'style="text-align:left;color:#172019;white-space:nowrap;word-break:normal;">'
-                         f'<b>{_esc(visible_name)}</b>{"".join(details)}</th>')
+                         f'class="ah-name"><b>{_esc(visible_name)}</b>{"".join(details)}</th>')
             if available:
                 metrics_html = ''.join(_push_metric(data, key, label, decimals) for key, label in periods)
-                cells.append(f'<tr data-side="{_esc(side)}" bgcolor="{stripe}" style="background:{stripe};">'
-                             f'{name_html}<td style="padding:4px 3px;">{metrics_html}</td>'
-                             f'<td data-chart="week" style="padding:4px 3px;">{_push_chart(data)}</td></tr>')
+                cells.append(f'<tr data-side="{_esc(side)}" bgcolor="{stripe}" class="ah-data-row">'
+                             f'{name_html}<td class="ah-metrics">{metrics_html}</td>'
+                             f'<td data-chart="week" class="ah-chart-cell">{_push_chart(data)}</td></tr>')
             else:
-                cells.append(f'<tr data-side="{_esc(side)}" data-empty="true" bgcolor="{stripe}" style="background:{stripe};">'
-                             f'{name_html}<td colspan="2" data-empty="true" style="color:#52614f;">暂无行情</td></tr>')
+                cells.append(f'<tr data-side="{_esc(side)}" data-empty="true" bgcolor="{stripe}" '
+                             f'class="ah-empty-row">{name_html}'
+                             f'<td colspan="2" data-empty="true" class="tone-missing">暂无行情</td></tr>')
         ai = pair_ai(pair)
         beginner = _beginner_pair_text(pair, sides)
         risk = f'；{_esc(ai["risk"])}' if level >= 1 and ai['risk'] else ''
-        cells.append(f'<tr data-ai="true" bgcolor="{ai_stripe}" style="background:{ai_stripe};">'
-                     f'<td colspan="3" style="color:#172019;word-break:normal;">'
+        cells.append(f'<tr data-ai="true" bgcolor="{ai_stripe}" class="ah-ai-row">'
+                     f'<td colspan="3" class="sub">'
                      f'<b aria-label="AI 周解读">AI</b> '
                      f'<span data-sina-ah-beginner="true">{_esc(beginner)}</span> '
-                     f'<small style="color:#52614f;">{_esc(ai["summary"])}{risk}</small></td></tr>')
+                     f'<small>{_esc(ai["summary"])}{risk}</small></td></tr>')
         rows.append(f'<tbody data-pair="{_esc(name)}">{"".join(cells)}</tbody>')
-    return (f'<table class="sina-ah-push-table" role="table" cellpadding="4" cellspacing="0" '
-            f'style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:11px;line-height:1.35;'
-            f'word-break:normal;overflow-wrap:normal;"><thead><tr bgcolor="#172019" '
-            f'style="background:#172019;">{head}</tr></thead>{"".join(rows)}</table>')
+    return (f'<table class="sina-ah-push-table" role="table" cellpadding="4" cellspacing="0">'
+            f'<thead><tr>{head}</tr></thead>{"".join(rows)}</table>')
 
 
 def _push_title(pairs, sides) -> str:
@@ -462,17 +456,15 @@ def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
             intro += _push_overview(pairs)
         if index == 0 and has_week:
             intro += '<div class="ev" data-sina-ah-legend="true"><b>图</b> 右涨/放量，左跌/缩量；每格1%，满5%。</div>'
-        subtitle = (f'<span class="sub" data-sina-ah-meta="true" '
-                    f'style="min-width:0;word-break:normal;">{" · ".join(sub)}</span>') if index == 0 else ''
+        subtitle = (f'<span class="sub" data-sina-ah-meta="true">'
+                    f'{" · ".join(sub)}</span>') if index == 0 else ''
         output.append(f'<div class="card sina-ah-card" data-sina-ah-part="{index + 1}">'
-                      f'<div class="hdr" style="flex-wrap:wrap;gap:4px 8px;">'
+                      f'<div class="hdr">'
                       f'<span class="tag">{title}</span>{subtitle}</div>'
                       f'{intro}{_push_table(batch, index * PUSH_BATCH, periods, sides, decimals, level)}</div>')
     if has_week:
         text = text_table(pairs, decimals=decimals, compact=True)
         output.append('<div class="card sina-ah-card" data-sina-ah-text="true"><div class="hdr">'
                       '<span class="tag">A+H 量价字符表</span></div>'
-                      '<pre style="margin:5px 0 0;padding:6px;background:#172019;color:#ffffff;'
-                      'font:9px/1.5 Consolas,PingFang SC,Microsoft YaHei,monospace;font-size:clamp(8px,2.5vw,9px);white-space:pre;overflow:auto;">'
-                      f'{_esc(text)}</pre></div>')
+                      f'<pre class="ah-text">{_esc(text)}</pre></div>')
     return ''.join(output)

@@ -96,6 +96,22 @@ class CausalModelTest(unittest.TestCase):
         self.assertEqual(daily[-1]["date"], "2027-01-12")
 
 
+class DailyChartTest(unittest.TestCase):
+    def test_chart_uses_existing_directions_without_daily_numbers(self):
+        targets = [{"short": "恒指", "daily": [
+            {"step": 1, "direction": "up", "p_up": 0.66},
+            {"step": 2, "direction": "neutral", "p_up": 0.50},
+            {"step": 3, "direction": "down", "p_up": 0.35},
+        ]}]
+        chart = hk.daily_chart(targets, horizon=4)
+        self.assertEqual(chart.splitlines(), [
+            "未来 4 个交易日　T+1 至 T+4",
+            "恒指　↑ → ↓ —",
+        ])
+        self.assertNotIn("%", chart)
+        self.assertNotIn("0.66", chart)
+
+
 class ForecastJournalTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -152,14 +168,24 @@ class IntegrationTest(unittest.TestCase):
         out = sources.build_html(brief, hk_weekly=report)
         self.assertIn("AI 港股周度走势", out)
         self.assertIn("未来 7 个交易日", out)
+        self.assertIn("方向字符图", out)
+        self.assertIn("不是实际行情", out)
+        self.assertNotIn("P(当日收盘相对锚定日上涨)", out)
         self.assertIn("证伪条件", out)
         self.assertLess(out.index("AI 港股周度走势"), out.index("AI 每日总结"))
         self.assertIn("3032", out) if "proxy" in out else None
 
     def test_static_page_column_is_before_daily_summary(self):
         from pathlib import Path
-        html = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parent
+        html = (root / "index.html").read_text(encoding="utf-8")
         self.assertLess(html.index('id="hkWeeklySection"'), html.index('<h2>AI 每日总结</h2>'))
+        self.assertIn('id="hkWeeklyPath"', html)
+        self.assertIn("字符是模型方向，不是实际行情", html)
+        self.assertNotIn('<table class="quant-action-table" id="hkWeeklyPath"', html)
+        app = (root / "app.js").read_text(encoding="utf-8")
+        self.assertIn("pathEl.textContent=lines.join", app)
+        self.assertNotIn("P(涨)</th>", app)
 
     def test_unavailable_card_does_not_fabricate_numbers(self):
         report = {"column": "AI 港股周度走势", "available": False,

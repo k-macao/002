@@ -233,11 +233,12 @@
           <div class="review-index"><b>恒生科技</b><em class="dn">P(T+7 涨) 37%</em><small>3528.55 · 80% 区间 3353.79 – 3703.31</small></div>
           <div class="review-index"><b>国企指数</b><em class="up">P(T+7 涨) 65%</em><small>7753.47 · 80% 区间 7546.74 – 7960.21</small></div>
         </div>
-        <div style="overflow-x:auto;margin-top:10px;">
-          <table class="quant-action-table" id="hkWeeklyPath">
-            <tr><th>时点</th><th>恒生指数 P(涨)</th><th>恒生科技 P(涨)</th><th>国企指数 P(涨)</th></tr>
-            <tr><td colspan="4">静态快照；server.py 可用时从 /api/hk-weekly 读取实时因果路径。</td></tr>
-          </table>
+        <div class="hk-weekly-chart-wrap">
+          <pre class="hk-weekly-chart" id="hkWeeklyPath" aria-label="未来 7 个交易日模型方向字符图">未来 7 个交易日　T+1 至 T+7
+恒指　↑ → ↑ ↑ ↑ → ↑
+恒科　→ → ↓ ↓ ↓ ↓ ↓
+国企　↑ → → ↑ ↑ ↑ ↑</pre>
+          <p class="hk-weekly-chart-note">↑ 偏多　→ 中性　↓ 偏空；字符是模型方向，不是实际行情。</p>
         </div>
         <ul class="insight-points" id="hkWeeklyLayers">
           <li><span class="point-no">框</span><span class="point-label">融合框架</span><span>大 V 六步风险溢价 + 近 30 日政策 + 美股隔夜 + 因果量价；缺席层自动剔除，不补方向。</span></li>

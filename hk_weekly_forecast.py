@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """「AI 港股周度走势」：大 V 六步框架 × 政策 / 跨市场数据 × 因果量价。
 
-输出未来 7 个交易日的**研究概率**、80% 统计区间与逐日路径。
+输出未来 7 个交易日的**研究概率**与 80% 统计区间；页面和推送用极简方向字符图展示。
 
 方法边界
 --------
@@ -163,6 +163,29 @@ def direction_of(p_up):
     if p_up <= DIR_DOWN:
         return "down"
     return "neutral"
+
+
+def direction_glyph(direction) -> str:
+    """方向字符：只画模型方向，不伪装成实际行情。"""
+    return {"up": "↑", "down": "↓", "neutral": "→"}.get(str(direction or ""), "—")
+
+
+def daily_chart(targets, horizon: int = HORIZON) -> str:
+    """未来若干交易日的极简字符图；不展示逐日概率、区间或日期。
+
+    只使用现有预测结果中的 ``daily[].direction``；缺日用 ``—``，不补方向。
+    """
+    lines = [f"未来 {int(horizon)} 个交易日　T+1 至 T+{int(horizon)}"]
+    for target in targets if isinstance(targets, list) else []:
+        if not isinstance(target, dict):
+            continue
+        by_step = {row.get("step"): row for row in (target.get("daily") or [])
+                   if isinstance(row, dict)}
+        glyphs = [direction_glyph((by_step.get(step) or {}).get("direction"))
+                  for step in range(1, int(horizon) + 1)]
+        name = str(target.get("short") or target.get("name") or target.get("symbol") or "")
+        lines.append(f"{name}　{' '.join(glyphs)}")
+    return "\n".join(lines)
 
 
 def direction_label(p_up, horizon=HORIZON):

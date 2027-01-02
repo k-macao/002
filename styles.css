@@ -543,6 +543,25 @@ mark.press { background: var(--gray-light); color: var(--gray-dark); }
   white-space: nowrap;
 }
 
+.hk-weekly-chart-wrap { margin-top: 10px; }
+.hk-weekly-chart {
+  margin: 0;
+  padding: 10px;
+  overflow-x: auto;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--paper-lift);
+  color: var(--ink);
+  font: 12px/1.9 var(--mono);
+  white-space: pre;
+}
+.hk-weekly-chart-note {
+  margin: 6px 0 0;
+  color: var(--ink-soft);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
 .review-points {
   margin: 0;
   padding: 9px 0 0;
