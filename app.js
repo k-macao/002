@@ -1411,6 +1411,8 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
   const mcpBox=document.getElementById('sinaMcpList');
   const ahSummary=document.getElementById('sinaAhSummary');
   const mcpSummary=document.getElementById('sinaMcpSummary');
+  const ahBeginner=document.getElementById('sinaAhBeginnerExample');
+  const ahBeginnerSummary=document.getElementById('sinaAhBeginnerSummary');
   const pillEl=document.getElementById('sinaPill');
   const alphaEl=document.getElementById('alphaPilotText')||document.getElementById('alphaPilotStatus');
   const directory={};
@@ -1459,6 +1461,14 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     const grans=(d.periods&&d.periods.length)?d.periods.map(p=>[p.key,p.label]):view.PERIODS;
     const sides=(d.sides&&d.sides.length)?d.sides.map(x=>[x.key,x.label]):view.SIDES;
     const dec=decOf(d,'ah_vp','pct',2);
+    if(ahBeginner){
+      const example=view.beginnerExample(ah.pairs,sides);
+      ahBeginner.textContent=example;ahBeginner.hidden=!example;
+    }
+    if(ahBeginnerSummary){
+      const bs=ah.ai&&ah.ai.beginner&&ah.ai.beginner.summary?String(ah.ai.beginner.summary):'';
+      ahBeginnerSummary.textContent=bs;ahBeginnerSummary.hidden=!bs;
+    }
     const hasWeek=ah.pairs.some(pair=>sides.some(([side])=>{const m=view.metric(view.sideData(pair,side),'week');return view.number(m.pct)!==null||view.number(m.vol_pct)!==null;}));
     if(ahSummary){
       const engine=ah.ai&&ah.ai.engine==='rules+deepseek'?'DeepSeek + 规则':'规则版';

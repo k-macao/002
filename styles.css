@@ -1621,6 +1621,16 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
   --ah-ai-odd: #e5efda;
   --ah-ai-even: #edf3e6;
 }
+.sina-ah-beginner { margin: 8px 0 10px; padding: 10px; border: 1px solid var(--ah-line); border-radius: 9px; background: #fbfdf8; color: var(--ah-ink); }
+.sina-ah-beginner-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; }
+.sina-ah-beginner-title b { font-size: 13px; }
+.sina-ah-beginner-title span { color: var(--ah-muted); font-size: 10px; }
+.sina-ah-beginner-line { margin: 6px 0 0; color: var(--ah-muted); font-size: 11px; line-height: 1.6; }
+.sina-ah-beginner-line b { color: var(--ah-ink); }
+.sina-ah-beginner-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-top: 8px; }
+.sina-ah-beginner-grid span { padding: 6px 7px; border-radius: 6px; background: #f1f6e9; color: var(--ah-muted); font-size: 10px; line-height: 1.45; }
+.sina-ah-beginner-grid b { display: block; color: var(--ah-ink); font-size: 11px; }
+.sina-ah-beginner-example { margin: 7px 0 0; padding-top: 7px; border-top: 1px dashed var(--ah-line); color: var(--ah-ink); font-size: 11px; line-height: 1.6; }
 .sina-ah-overview { margin: 10px 0 8px; padding: 9px 10px; border: 1px solid var(--ah-line); border-radius: 9px; background: #f1f6e9; color: var(--ah-ink); }
 .sina-ah-overview-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; font-size: 11px; }
 .sina-ah-overview-title b { font-size: 12px; }
@@ -1666,6 +1676,7 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
 .sina-ah-metric { white-space: nowrap; }
 .sina-ah-value { font: 800 11px/1.2 var(--mono); }
 .sina-ah-volume { display: block; margin-top: 1px; font: 9px/1.2 var(--mono); }
+.sina-ah-plain-label { display: block; margin-top: 2px; font-size: 9px; font-weight: 700; line-height: 1.25; white-space: normal; }
 .sina-ah-up { color: var(--ah-up); }
 .sina-ah-down { color: var(--ah-down); }
 .sina-ah-flat, .sina-ah-missing { color: var(--ah-muted); }
@@ -1782,4 +1793,7 @@ mark.num { background: transparent; padding: 0; border-radius: 0; }
 }
 .hk-radar-srcs a {
   text-decoration: underline;
+}
+@media (max-width: 380px) {
+  .sina-ah-beginner-grid { grid-template-columns: 1fr; }
 }

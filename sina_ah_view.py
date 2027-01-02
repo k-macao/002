@@ -8,6 +8,7 @@ import unicodedata
 from html import escape
 
 import ah_analysis
+import ah_beginner
 import ah_pairs
 
 PERIODS = (("week", "周"), ("month", "月"), ("quarter", "季"))
@@ -336,10 +337,13 @@ def _push_table(pairs, start: int, periods, sides, decimals: int, level: int) ->
                 cells.append(f'<tr data-side="{_esc(side)}" data-empty="true" bgcolor="{stripe}" style="background:{stripe};">'
                              f'{name_html}<td colspan="2" data-empty="true" style="color:#52614f;">暂无行情</td></tr>')
         ai = pair_ai(pair)
+        beginner = _beginner_pair_text(pair, sides)
         risk = f'；{_esc(ai["risk"])}' if level >= 1 and ai['risk'] else ''
         cells.append(f'<tr data-ai="true" bgcolor="{ai_stripe}" style="background:{ai_stripe};">'
                      f'<td colspan="3" style="color:#172019;word-break:normal;">'
-                     f'<b aria-label="AI 周解读">AI</b> {_esc(ai["summary"])}{risk}</td></tr>')
+                     f'<b aria-label="AI 周解读">AI</b> '
+                     f'<span data-sina-ah-beginner="true">{_esc(beginner)}</span> '
+                     f'<small style="color:#52614f;">{_esc(ai["summary"])}{risk}</small></td></tr>')
         rows.append(f'<tbody data-pair="{_esc(name)}">{"".join(cells)}</tbody>')
     return (f'<table class="sina-ah-push-table" role="table" cellpadding="4" cellspacing="0" '
             f'style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:11px;line-height:1.35;'
@@ -356,6 +360,53 @@ def _push_title(pairs, sides) -> str:
     if sources_seen and "新浪财经MCP" not in sources_seen:
         return "A+H 量价（公开源日K）"
     return "新浪财经 · A+H 量价"
+
+
+def _beginner_side(pair: dict, side: str) -> dict:
+    """优先读取后端已生成的白话；旧数据/测试夹具也能按周指标即时计算。"""
+    ai = pair.get("ai") if isinstance(pair.get("ai"), dict) else {}
+    beginner = ai.get("beginner") if isinstance(ai.get("beginner"), dict) else {}
+    view = beginner.get(side) if isinstance(beginner.get(side), dict) else None
+    if view and view.get("label"):
+        return view
+    data = side_data(pair, side)
+    return ah_beginner.side_view(data)
+
+
+def _beginner_pair_text(pair: dict, sides) -> str:
+    """逐对白话，附上可用的 5 日量比；缺量比不写、不补零。"""
+    parts = []
+    for side, label in sides:
+        view = _beginner_side(pair, side)
+        text = f"{label} {view.get('label') or '周数据不足'}"
+        ratio = number(metric(side_data(pair, side), "week").get("volume_ratio"))
+        if ratio is not None and view.get("label") not in ("周数据不足", "量能待确认"):
+            text += f"（量比 {ratio:.2f}）"
+        parts.append(text)
+    return "；".join(parts) + "。"
+
+
+def _beginner_example(pairs, sides) -> str:
+    """用本轮真实行情举一个例子，避免只给抽象定义。"""
+    for pair in pairs:
+        for side, label in sides:
+            data = side_data(pair, side)
+            week = metric(data, "week")
+            price, volume = number(week.get("pct")), number(week.get("vol_pct"))
+            if price is None or volume is None:
+                continue
+            view = _beginner_side(pair, side)
+            return (f"例如 {pair.get('name')}·{label}：周 {pct(price)}、量 {pct(volume)}，"
+                    f"读作「{view['label']}」——{view['plain']}")
+    return ""
+
+
+def _beginner_guide(pairs, sides) -> str:
+    text = ah_beginner.guide()
+    example = _beginner_example(pairs, sides)
+    if example:
+        text += example
+    return text
 
 
 def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
@@ -389,6 +440,9 @@ def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
         sub.append(f'双边 {complete}/{expected}')
     group_ai = ah.get("ai") if isinstance(ah.get("ai"), dict) else {}
     summary = group_summary(group_ai)
+    beginner_summary = ""
+    if isinstance(group_ai.get("beginner"), dict):
+        beginner_summary = str(group_ai["beginner"].get("summary") or "")
     batches = [pairs[i:i + PUSH_BATCH] for i in range(0, len(pairs), PUSH_BATCH)]
     has_week = any(number(metric(side_data(pair, side), 'week').get(field)) is not None
                    for pair in pairs for side, _ in sides for field in ('pct', 'vol_pct'))
@@ -396,6 +450,12 @@ def push_html(ah: dict, *, level: int = 2, periods=PERIODS, sides=SIDES,
     for index, batch in enumerate(batches):
         title = card_title if index == 0 else f'续表 {index + 1}/{len(batches)}'
         intro = ''
+        if index == 0:
+            intro += (f'<div class="ev" data-sina-ah-guide="true">'
+                      f'<b>小白先看</b> {_esc(_beginner_guide(pairs, sides))}</div>')
+        if index == 0 and beginner_summary:
+            intro += (f'<div class="ev" data-sina-ah-beginner-summary="true">'
+                      f'<b>白话统计</b> {_esc(beginner_summary)}</div>')
         if index == 0 and summary:
             intro += f'<div class="ev" data-sina-ah-summary="true"><b>AI 周量价</b> {_esc(summary)}</div>'
         if index == 0:

@@ -87,8 +87,24 @@ def _critic_period(bars: list[dict], gran: str) -> dict | None:
         cur_avg = sum(cur_vol) / len(cur_vol)
         prev_avg = sum(prev_vol) / len(prev_vol)
         vol_pct = (cur_avg / prev_avg - 1.0) * 100.0
+    cur_amount = [b["close"] * b["volume"] for b in cur
+                  if b["close"] > 0 and b["volume"] is not None]
+    prev_amount = [b["close"] * b["volume"] for b in prev
+                   if b["close"] > 0 and b["volume"] is not None]
+    turnover = None
+    if len(cur_amount) == len(cur) and len(prev_amount) == len(prev) and sum(prev_amount) > 0:
+        turnover = ((sum(cur_amount) / len(cur_amount))
+                    / (sum(prev_amount) / len(prev_amount)) - 1.0) * 100.0
+    ratio = None
+    if gran == "week" and len(bars) >= 6:
+        recent = bars[-6:]
+        volumes = [b["volume"] for b in recent]
+        if all(v is not None and v >= 0 for v in volumes) and sum(volumes[:-1]) > 0:
+            ratio = volumes[-1] / (sum(volumes[:-1]) / 5)
     return {"pct": round(pct, 2),
             "vol_pct": round(vol_pct, 2) if vol_pct is not None else None,
+            "turnover_pct": round(turnover, 2) if turnover is not None else None,
+            "volume_ratio": round(ratio, 2) if ratio is not None else None,
             "period": cur_key, "prev_period": prev_key,
             "bars": len(cur), "prev_bars": len(prev)}
 
@@ -214,6 +230,18 @@ def critic_report(report: dict) -> list[str]:
                     if vol is not None and (not isinstance(vol, (int, float))
                                             or abs(vol) > 10000):
                         findings.append(f"ah vol_pct out of range: "
+                                        f"{pair.get('name')}.{side}.{gran}")
+                    turnover = metric.get("turnover_pct")
+                    if turnover is not None and (
+                            not isinstance(turnover, (int, float))
+                            or abs(turnover) > 10000):
+                        findings.append(f"ah turnover_pct out of range: "
+                                        f"{pair.get('name')}.{side}.{gran}")
+                    ratio = metric.get("volume_ratio")
+                    if ratio is not None and (
+                            not isinstance(ratio, (int, float))
+                            or ratio < 0 or ratio > 10000):
+                        findings.append(f"ah volume_ratio out of range: "
                                         f"{pair.get('name')}.{side}.{gran}")
                     if metric.get("bars", 0) < 1:
                         findings.append("ah bars < 1")
@@ -364,8 +392,8 @@ def critic_fixtures() -> list[str]:
                     continue
                 if bm is None:
                     continue
-                for k in ("pct", "vol_pct", "period", "prev_period",
-                          "bars", "prev_bars"):
+                for k in ("pct", "vol_pct", "turnover_pct", "volume_ratio",
+                          "period", "prev_period", "bars", "prev_bars"):
                     eq(f"{name}.{gran}.{k}", bm.get(k), cm.get(k), tol=1e-9)
         except Exception as exc:
             findings.append(f"{name}: {type(exc).__name__}: {exc}")
