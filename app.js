@@ -1608,16 +1608,17 @@ document.querySelectorAll('.pixel-switch input[data-toggle]').forEach(input=>{
     }).join('');
 
     const steps=Math.max(1,Number(data.horizon||7));
-    let html='<tr><th>时点</th>'+targets.map(t=>`<th>${esc(t.short||t.name)} P(涨)</th>`).join('')+'</tr>';
-    for(let step=1;step<=steps;step++){
-      const rows=targets.map(t=>arr(t.daily).find(row=>Number(row.step)===step));
-      const date=(rows.find(Boolean)||{}).date||'';
-      html+=`<tr><td>T+${step}<br><small>${esc(date)}</small></td>`
-        + rows.map(row=>row
-          ? `<td>${pct(row.p_up)}<br><small>${price(row.band_low)} – ${price(row.band_high)}</small></td>`
-          : '<td>—</td>').join('')+'</tr>';
+    const glyph={up:'↑',down:'↓',neutral:'→'};
+    const lines=[`未来 ${steps} 个交易日　T+1 至 T+${steps}`];
+    for(const target of targets){
+      const daily=arr(target.daily);
+      const path=Array.from({length:steps},(_,index)=>{
+        const row=daily.find(item=>Number(item.step)===index+1);
+        return row?glyph[row.direction]||'—':'—';
+      });
+      lines.push(`${target.short||target.name||target.symbol||''}　${path.join(' ')}`);
     }
-    pathEl.innerHTML=html;
+    pathEl.textContent=lines.join('\n');
 
     if(layersEl){
       const layers=arr(data.framework_layers).map(layer=>(

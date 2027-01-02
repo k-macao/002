@@ -8038,31 +8038,19 @@ META_TEXT_HIDDEN: list = []     # 本次推送删掉的片段（供自检与测�
             )
 
         if level >= 1:
+            import hk_weekly_forecast
+            chart = hk_weekly_forecast.daily_chart(
+                targets, int(hk_weekly.get("horizon") or 7))
             rows.append(
-                '<tr><td colspan="2" class="td-hdr"><span class="tag-w">逐日路径</span> '
-                '<span class="sub">P(当日收盘相对锚定日上涨) · 80% 区间</span></td></tr>'
+                '<tr><td colspan="2" class="td-hdr"><span class="tag-w">方向字符图</span> '
+                '<span class="sub">只表示模型方向，不是实际行情</span></td></tr>'
             )
-            for step in range(1, int(hk_weekly.get("horizon") or 7) + 1):
-                cells = []
-                day_label = ""
-                for target in targets:
-                    daily = next((row for row in (target.get("daily") or [])
-                                  if row.get("step") == step), None)
-                    if not daily:
-                        continue
-                    day_label = str(daily.get("date") or "")
-                    cells.append(
-                        f'<span class="tag-w">{_esc(target.get("short") or "")}</span> '
-                        f'{float(daily.get("p_up") or 0) * 100:.0f}% '
-                        f'<span class="sub">{_esc(str(daily.get("band_low")))} – '
-                        f'{_esc(str(daily.get("band_high")))}</span>'
-                    )
-                if cells:
-                    rows.append(
-                        f'<tr><td class="td-n">T+{step}</td><td class="td-t">'
-                        f'<div><span class="sub">{_esc(day_label)}</span>　'
-                        f'{"　".join(cells)}</div></td></tr>'
-                    )
+            rows.append(
+                '<tr><td colspan="2" class="td-t">'
+                f'<pre style="margin:0;white-space:pre-wrap;font:11px/1.7 '
+                f'Consolas,PingFang SC,Microsoft YaHei,monospace;">{_esc(chart)}</pre>'
+                '<div class="ev">↑ 偏多　→ 中性　↓ 偏空　— 缺日</div></td></tr>'
+            )
 
         if level >= 1:
             rows.append(
