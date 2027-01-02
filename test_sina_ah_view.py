@@ -243,7 +243,8 @@ class PushTableTest(unittest.TestCase):
                 entry[side]['source'] = '东方财富'
         group = ah_analysis.analyze_group({'pairs': pub_pairs, 'n_pairs': 30}, llm=False)
         html = view.push_html(group, level=2)
-        pages = push_brief.paginate_content('<div class="bg">' + html + '</div>', 8000)
+        # 卡片样式更紧凑后，8,000 字可能不再拆首卡；用 7,500 字明确覆盖续表分支。
+        pages = push_brief.paginate_content('<div class="bg">' + html + '</div>', 7500)
         self.assertGreater(len(pages), 1)
         self.assertTrue(any('A+H 量价（公开源日K）' in page for page in pages))
         self.assertTrue(any('<span class="tag">续表</span>' in page for page in pages))

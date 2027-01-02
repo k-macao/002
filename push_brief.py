@@ -69,6 +69,7 @@ from urllib.request import Request, urlopen
 import hallmark_deai
 import humanizer_zh
 import indie_radar
+import push_ui
 import retro_themes
 import sensitive
 import signal_scorecard
@@ -220,14 +221,35 @@ def _split_sina_ah_card(block: str, available: int) -> list[str]:
     return chunks if len(chunks) > 1 else []
 
 
+def _compact_paginated_shell(content: str) -> str:
+    """分页时把重复页壳收敛到当前正文实际用到的样式。
+
+    完整推送保留完整设计系统；一旦需要分页，每页都会重复同一份 CSS。
+    用 ``push_ui`` 的容量档裁掉当前正文没用到的组件规则，避免页壳挤占
+    8,000 字这类自定义上限；不改变卡片文字、顺序或主题。
+    """
+    match = re.search(r"<style>.*?</style>", content, re.S)
+    if not match or "五步设计系统" not in match.group(0):
+        return content
+    compact = push_ui.base_css(compact=True, markup=content)
+    if len(compact) >= len(match.group(0)):
+        return content
+    return content[:match.start()] + compact + content[match.end():]
+
+
 def paginate_content(content: str, cap: int) -> list[str]:
     """推送分页：超 ``cap`` 时按顶层卡片边界切分，每页 ≤ cap。
 
     - 单页装得下 → ``[content]`` 原样（既有单页行为逐字节不变）。
     - 结构识别不了（没有 ``<div class="bg">``）→ 保守不切。
     - 单个顶层块超限 → 按字符硬切（病态兜底，宁可拦腰也先发得出去）。
+    - 分页前收敛重复 CSS 页壳，自定义小上限仍按真实上限分页。
     """
-    if cap <= 0 or len(content) <= cap:
+    if cap <= 0:
+        return [content]
+    if len(content) > cap:
+        content = _compact_paginated_shell(content)
+    if len(content) <= cap:
         return [content]
     open_marker = '<div class="bg">'
     marker_index = content.find(open_marker)
@@ -269,11 +291,11 @@ def paginate_content(content: str, cap: int) -> list[str]:
     result = []
     for page_no, chunk in enumerate(pages, 1):
         banner = (
-            f'<div style="margin:0 0 6px;padding:5px 8px;'
-            f'border:1px dashed var(--rz-rule,#b5b5b5);'
-            f'border-radius:var(--rz-radius,6px);'
-            f'background:var(--rz-lift,#f4f4f4);font-size:11px;'
-            f'color:var(--rz-muted,#555);text-align:center;'
+            f'<div style="margin:0 0 8px;padding:8px 12px;'
+            f'border:1px solid var(--rule,#dfe3dc);'
+            f'border-radius:var(--radius,8px);'
+            f'background:var(--lift,#f6f7f4);font-size:11px;'
+            f'color:var(--muted,#66706a);text-align:center;'
             f'font-weight:700;">八爪 AI·全景分析 · 第 {page_no}/{total} 页'
             f'（共 {total} 页，超长自动分页）</div>'
         )

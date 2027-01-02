@@ -292,7 +292,7 @@ class PaginationTest(unittest.TestCase):
         # 不丢字符：剥掉页眉后逐页拼接 == 原 body
         import re
         def strip(page):
-            return re.sub(r'<div style="margin:0 0 6px.*?</div>', "", page,
+            return re.sub(r'<div style="margin:0 0 \d+px.*?</div>', "", page,
                           count=1, flags=re.S)
         rebuilt = "".join(strip(p)[len(head):-len("</div>")] for p in pages)
         self.assertEqual(rebuilt, doc[len(head):-len("</div>")])

@@ -1698,7 +1698,7 @@ def render_policy_impact_rows(impact: dict | None, esc, level: int = 2) -> str:
         f'新发文 {counts.get("in_window", 0)} 项，存量生效 {counts.get("carry", 0)} 项</span></td></tr>'
     ]
     if not impact:
-        rows.append('<tr><td colspan="2" class="sub" style="padding:6px 0;">政策窗口影响未计算。</td></tr>')
+        rows.append('<tr><td colspan="2" class="sub cell-pad">政策窗口影响未计算。</td></tr>')
         return "".join(rows)
     rows.append(
         f'<tr><td class="td-n">※</td><td class="td-t"><div>{esc(impact.get("headline") or "")}</div>'
@@ -1758,7 +1758,7 @@ def render_policy_impact_rows(impact: dict | None, esc, level: int = 2) -> str:
         f'正式 {counts.get("发布", 0)} / 信号 {counts.get("信号", 0)} / 生效 {counts.get("生效", 0)}</span></td></tr>'
     )
     if not releases:
-        rows.append(f'<tr><td colspan="2" class="sub" style="padding:6px 0;">'
+        rows.append(f'<tr><td colspan="2" class="sub cell-pad">'
                     f'{esc(impact.get("gap_note") or "窗口内无已核验政策发布。")}</td></tr>')
     limit_n = len(releases) if level > 1 else min(4, len(releases))
     for rank, item in enumerate(releases[:limit_n], 1):
@@ -1800,7 +1800,7 @@ def render_policy_impact_rows(impact: dict | None, esc, level: int = 2) -> str:
                 + "</td></tr>"
             )
         if len(carry) > limit_c:
-            rows.append(f'<tr><td colspan="2" class="sub" style="padding:4px 0;">'
+            rows.append(f'<tr><td colspan="2" class="sub cell-pad">'
                         f'另有 {len(carry) - limit_c} 项存量政策未逐条列出，完整清单见 /api/policy。</td></tr>')
     auto_rows = impact.get("auto_releases") or []
     if auto_rows and level > 0:
@@ -1861,11 +1861,11 @@ def render_policy_impact_rows(impact: dict | None, esc, level: int = 2) -> str:
             )
         else:
             rows.append(
-                '<tr><td colspan="2" class="sub" style="padding:6px 0;">'
+                '<tr><td colspan="2" class="sub cell-pad">'
                 '窗口内没有已核验政策贡献，板块传导不外推。</td></tr>'
             )
     rows.append(
-        f'<tr><td colspan="2" class="sub" style="padding:6px 0;">{esc(impact.get("gap_note") or "")}'
+        f'<tr><td colspan="2" class="sub cell-pad">{esc(impact.get("gap_note") or "")}'
         f' 以下历史知识库与推理链是对照，不计入近30日发文。</td></tr>'
     )
     return "".join(rows)
